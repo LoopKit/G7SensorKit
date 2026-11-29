@@ -5480,7 +5480,7 @@
       }
     },
     "Sensor Failed" : {
-      "comment" : "Title of the failure notice on the previous sensor page"
+      "comment" : "Row label for when the previous sensor was first seen to have failed"
     },
     "Sensor Is On, Continue" : {
       "comment" : "Button title to proceed from the apply-sensor screen to code entry"
