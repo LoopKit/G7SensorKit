@@ -40,6 +40,7 @@ public struct G7SensorRecord: RawRepresentable, Equatable {
         case deleted
         case failed
         case sessionEnded
+        case userEnded
 
         /// The sensor can't be used again, so finding it in a later scan isn't a reason to adopt it.
         public var isFinal: Bool {
