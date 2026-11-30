@@ -6029,6 +6029,9 @@
     "Touch and hold its icon, then Remove App. Your readings stay in the Dexcom cloud." : {
       "comment" : "Detail of the option to delete the Dexcom app"
     },
+    "Transmitter Failed" : {
+      "comment" : "Row label for when the previous sensor's transmitter was first seen to have failed"
+    },
     "Trend" : {
       "comment" : "Field label",
       "extractionState" : "stale",

@@ -59,11 +59,12 @@ struct G7PreviousSensorView: View {
                     HStack {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .foregroundColor(guidanceColors.critical)
-                        Text(LocalizedString("Sensor Failed", comment: "Row label for when the previous sensor was first seen to have failed"))
+                        Text(failureLabel)
                         Spacer()
                         Text(dateFormatter.string(from: failedAt))
                             .foregroundColor(.secondary)
                     }
+                    .accessibilityElement(children: .combine)
                 }
                 if !showsFailureRow || record.endReason != .failed {
                     LabeledValueView(
@@ -85,6 +86,14 @@ struct G7PreviousSensorView: View {
 
     private var showsFailureRow: Bool {
         record.failureMessage != nil && record.failedAt != nil
+    }
+
+    // Dexcom's app shows "Transmitter Failed" for state 27 (transmitterFailed); match it.
+    private var failureLabel: String {
+        if record.failureMessage == String(describing: AlgorithmState.State.transmitterFailed) {
+            return LocalizedString("Transmitter Failed", comment: "Row label for when the previous sensor's transmitter was first seen to have failed")
+        }
+        return LocalizedString("Sensor Failed", comment: "Row label for when the previous sensor was first seen to have failed")
     }
 
     private var endLabel: String {
