@@ -88,7 +88,6 @@ struct G7PreviousSensorView: View {
         record.failureMessage != nil && record.failedAt != nil
     }
 
-    // Dexcom's app shows "Transmitter Failed" for state 27 (transmitterFailed); match it.
     private var failureLabel: String {
         if record.failureMessage == String(describing: AlgorithmState.State.transmitterFailed) {
             return LocalizedString("Transmitter Failed", comment: "Row label for when the previous sensor's transmitter was first seen to have failed")
