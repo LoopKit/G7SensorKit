@@ -1005,6 +1005,13 @@ extension G7CGMManager: G7SensorDelegate {
         notifyStatusObservers()
     }
 
+    public func sensorBondMayBeGone(_ sensor: G7Sensor) {
+        guard !state.bondPending else { return }
+        mutateState { $0.bondPending = true }
+        logDeviceCommunication("The system cancelled the waiting connection, as it does when the sensor is forgotten in Bluetooth settings: the bond counts as missing until the sensor confirms it", type: .connection)
+        notifyStatusObservers()
+    }
+
     /// The handshake reaches its bond step only when the sensor said this device's bond is missing, so the
     /// bond is pending from here, before the handshake ends: with the app on screen it ends only once the
     /// pairing request is answered or the link closes.

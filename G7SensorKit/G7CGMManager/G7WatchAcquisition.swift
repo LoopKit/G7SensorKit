@@ -150,8 +150,11 @@ final class G7WatchAcquisition: G7AcquisitionArm {
             lodged = false; lodgedAt = nil
             return true
         }
+        // Our own cancels clear `lodged` first, so a request still standing was cancelled by the system.
+        let cancelledBySystem = lodged && linkUpAt == nil && error == nil
         let sinceLinkUp = linkUpAt.map { Date().timeIntervalSince($0) } ?? 0
         linkUpAt = nil; lodged = false; lodgedAt = nil
+        if cancelledBySystem { manager.delegate?.bluetoothManagerWaitingConnectionWasCancelled(manager) }
         guard !bootstrapPass else { return false }
         let code = (error as NSError?).map { " [\($0.domain)#\($0.code)] \($0.localizedDescription)" } ?? ""
         relodge(peripheral, sinceLinkUp: sinceLinkUp, why: String(format: "sensor closed %.1f s after link-up%@", sinceLinkUp, code))

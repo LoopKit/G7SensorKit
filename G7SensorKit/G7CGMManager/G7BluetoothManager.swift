@@ -116,6 +116,10 @@ protocol G7BluetoothManagerDelegate: AnyObject {
 
     /// Characteristics to subscribe to straight from the connect callback, before the queued setup runs.
     func bluetoothManagerEarlySubscriptions(_ manager: G7BluetoothManager) -> [CGMServiceCharacteristicUUID]
+
+    /// The system cancelled the connection waiting for the sensor, as it does when the sensor is forgotten
+    /// in the device's Bluetooth settings.
+    func bluetoothManagerWaitingConnectionWasCancelled(_ manager: G7BluetoothManager)
 }
 
 extension G7BluetoothManagerDelegate {
@@ -125,6 +129,7 @@ extension G7BluetoothManagerDelegate {
     func bluetoothManager(_ manager: G7BluetoothManager, didAdoptPeripheral identifier: UUID?) {}
     func bluetoothManagerStatusDidChange(_ manager: G7BluetoothManager) {}
     func bluetoothManagerEarlySubscriptions(_ manager: G7BluetoothManager) -> [CGMServiceCharacteristicUUID] { [] }
+    func bluetoothManagerWaitingConnectionWasCancelled(_ manager: G7BluetoothManager) {}
 }
 
 /// performExpiringActivity, once-only: `onEnd` runs when `wait` elapses, when the system ends the

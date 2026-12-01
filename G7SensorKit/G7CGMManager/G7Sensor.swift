@@ -81,6 +81,10 @@ public protocol G7SensorDelegate: AnyObject {
     /// connection. Without the bond the sensor sends no readings. Optional.
     func sensor(_ sensor: G7Sensor, bondIsConfirmed confirmed: Bool)
 
+    /// Direct mode only: this display's Bluetooth bond may have been removed. The next connection's
+    /// `bondIsConfirmed` settles it. Optional.
+    func sensorBondMayBeGone(_ sensor: G7Sensor)
+
     /// Direct mode only: the handshake on the link now up reached its bond step, so the person is being
     /// asked to accept the system's pairing request, or will be once the app is on screen. Optional.
     func sensorIsAwaitingPairingAcceptance(_ sensor: G7Sensor)
@@ -88,6 +92,7 @@ public protocol G7SensorDelegate: AnyObject {
 
 public extension G7SensorDelegate {
     func sensor(_ sensor: G7Sensor, bondIsConfirmed confirmed: Bool) {}
+    func sensorBondMayBeGone(_ sensor: G7Sensor) {}
     func sensorIsAwaitingPairingAcceptance(_ sensor: G7Sensor) {}
     func sensor(_ sensor: G7Sensor, logEvent line: String) {}
     func sensor(_ sensor: G7Sensor, didAdoptPeripheral identifier: UUID?) {}
@@ -996,6 +1001,11 @@ public final class G7Sensor: G7BluetoothManagerDelegate {
 
     func bluetoothManagerStatusDidChange(_ manager: G7BluetoothManager) {
         delegateQueue.async { self.delegate?.sensorStatusDidChange(self) }
+    }
+
+    func bluetoothManagerWaitingConnectionWasCancelled(_ manager: G7BluetoothManager) {
+        guard mode == .direct, lockedCredentials.value.sharedKey != nil else { return }
+        delegateQueue.async { self.delegate?.sensorBondMayBeGone(self) }
     }
 
     /// The sensor a direct connection would reach without a pairing code or key; nil once one exists.
