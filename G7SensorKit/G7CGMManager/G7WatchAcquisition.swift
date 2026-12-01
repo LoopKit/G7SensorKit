@@ -384,7 +384,7 @@ public enum G7WatchDirectRead {
         case .pairingCodeRejected:
             return String(format: LocalizedString("Pairing code didn't match. Check the 4-digit code in the G7 settings in %1$@ on your phone.", comment: "Watch note when the G7 refused the pairing code (1: app name)"), G7LifecycleAlert.appName)
         case .firstConnection, .checkingCode:
-            return LocalizedString("Connecting to the new sensor. Your watch will ask you to pair it within about 5 minutes: tap the notification, then tap Pair.", comment: "Watch note while the watch has a code and has not yet paired with the G7")
+            return LocalizedString("Connecting to the new sensor. Your watch will ask you to pair it within about 5 minutes. Tap Pair when it does.", comment: "Watch note while the watch has a code and has not yet paired with the G7")
         case .pairingAcceptance:
             return LocalizedString("Sensor ready to pair. Tap Pair when your watch asks.", comment: "Watch note while the G7 waits for its Bluetooth pairing request to be accepted on the watch")
         }
