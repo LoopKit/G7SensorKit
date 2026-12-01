@@ -18,6 +18,21 @@ public protocol G7StateObserver: AnyObject {
     func g7ConnectionStatusDidChange()
 }
 
+/// What a manager passed its sensor by another controller still needs before it can read the sensor itself.
+enum G7PassedSensorNeed {
+    /// No pairing code for the sensor.
+    case pairingCode
+    /// The sensor did not accept the pairing code.
+    case pairingCodeRejected
+    /// A code, and no connection to the sensor yet.
+    case firstConnection
+    /// A code, and a link to the sensor is up: the sensor is checking the code.
+    case checkingCode
+    /// The sensor accepted the code and its link is up: the system's Bluetooth pairing request is showing on
+    /// this device, or will once the app is on screen, and has to be accepted.
+    case pairingAcceptance
+}
+
 public class G7CGMManager: CGMManager {
     public var inSignalLoss: Bool = false
     
@@ -102,7 +117,7 @@ public class G7CGMManager: CGMManager {
     /// key without the bond gets no readings. Such a manager always reads directly, whether the phone runs
     /// alongside the Dexcom app or connects directly; alongside the Dexcom app the phone has no key to pass
     /// on, so the pairing code has to be entered in Loop's G7 settings on the phone.
-    var passedSensorNeed: CGMDirectReadNeed? {
+    var passedSensorNeed: G7PassedSensorNeed? {
         let state = self.state
         guard state.configuredByAnotherController else { return nil }
         if state.sharedKey == nil {
@@ -115,8 +130,17 @@ public class G7CGMManager: CGMManager {
         return isLinkUp ? .checkingCode : .firstConnection
     }
 
+    /// Directly, once it holds its own key and the sensor has confirmed this device's Bluetooth bond;
+    /// alongside the Dexcom app, once it has found the sensor.
+    public var canReadSensor: Bool {
+        switch state.sessionMode {
+        case .direct: return state.sharedKey != nil && !state.bondPending
+        case .eavesdropping: return state.sensorID != nil
+        }
+    }
+
     /// What status observers were last told: they hear only of a change.
-    private let lockedReportedStatus = Locked<(status: CGMManagerStatus, searching: Bool, note: String?, need: CGMDirectReadNeed?)?>(nil)
+    private let lockedReportedStatus = Locked<(status: CGMManagerStatus, searching: Bool, note: String?, canRead: Bool)?>(nil)
 
     public weak var cgmManagerDelegate: CGMManagerDelegate? {
         get {
@@ -772,7 +796,10 @@ extension G7CGMManager {
 
     // MARK: - Lifecycle alerts
 
+    /// A manager passed its sensor by another controller raises only its own pairing request: the sensor's
+    /// lifecycle belongs to the controller that passed it, which raises the rest.
     private func issueLifecycleAlert(_ alert: G7LifecycleAlert, trigger: Alert.Trigger = .immediate) {
+        guard !state.configuredByAnotherController || alert == .pairingRequest else { return }
         let loopAlert = alert.alert(managerIdentifier: pluginIdentifier, trigger: trigger)
         switch trigger {
         case .delayed(let interval):
@@ -790,6 +817,11 @@ extension G7CGMManager {
         delegate.notify { delegate in
             await delegate?.retractAlert(identifier: identifier)
         }
+    }
+
+    private func retractPairingRequestAlert() {
+        guard state.configuredByAnotherController else { return }
+        retractLifecycleAlert(.pairingRequest)
     }
 
     private func retractAllLifecycleAlerts() {
@@ -857,12 +889,12 @@ extension G7CGMManager {
     /// On a change of the status, or of the search or the note, which live in the sensor.
     private func notifyStatusObservers() {
         let status = cgmManagerStatus
-        let reported = (status: status, searching: isSearchingForSensor, note: shortStatusNote, need: directReadNeed)
+        let reported = (status: status, searching: isSearchingForSensor, note: shortStatusNote, canRead: canReadSensor)
         var changed = false
         lockedReportedStatus.mutate { last in
             if let previous = last, previous.status == reported.status,
                previous.searching == reported.searching, previous.note == reported.note,
-               previous.need == reported.need { return }
+               previous.canRead == reported.canRead { return }
             last = reported
             changed = true
         }
@@ -965,6 +997,7 @@ extension G7CGMManager: G7SensorDelegate {
         }
         if state.bondPending == confirmed {
             mutateState { $0.bondPending = !confirmed }
+            if confirmed { retractPairingRequestAlert() }
             logDeviceCommunication(confirmed
                 ? "The sensor confirmed this device's Bluetooth bond"
                 : "This device has no Bluetooth bond with the sensor yet: no readings until its pairing request is accepted", type: .connection)
@@ -977,6 +1010,9 @@ extension G7CGMManager: G7SensorDelegate {
     /// pairing request is answered or the link closes.
     public func sensorIsAwaitingPairingAcceptance(_ sensor: G7Sensor) {
         lockedAwaitingPairingAcceptance.value = true
+        if state.configuredByAnotherController {
+            issueLifecycleAlert(.pairingRequest)
+        }
         if !state.bondPending {
             mutateState { $0.bondPending = true }
             logDeviceCommunication("This device has no Bluetooth bond with the sensor yet: no readings until its pairing request is accepted", type: .connection)
@@ -1121,14 +1157,6 @@ extension G7CGMManager: G7SensorDelegate {
     }
 
     /// Its own namespace, so a calibration never dedup-collides with a sensor reading.
-    /// Whether a reading's sync identifier names this manager's sensor. Readings and calibrations both
-    /// carry the sensor's name as their second word; nil when there is no sensor or no name to compare.
-    func syncIdentifierNamesThisSensor(_ syncIdentifier: String) -> Bool? {
-        let words = syncIdentifier.split(separator: " ")
-        guard let sensorID = state.sensorID, words.count >= 3 else { return nil }
-        return words[1] == sensorID
-    }
-
     private func calibrationSyncIdentifier(glucose: UInt16, date: Date) -> String {
         "calibration \(state.sensorID ?? "unknown") \(date.timeIntervalSince1970) \(glucose)"
     }
@@ -1192,7 +1220,11 @@ extension G7CGMManager: G7SensorDelegate {
 
     public func sensorDisconnected(_ sensor: G7Sensor, suspectedEndOfSession: Bool) {
         lockedLinkUp.value = false
-        lockedAwaitingPairingAcceptance.value = false
+        if lockedAwaitingPairingAcceptance.value {
+            // Unanswered: the next connection asks again.
+            lockedAwaitingPairingAcceptance.value = false
+            retractPairingRequestAlert()
+        }
         notifyStatusObservers()
         logDeviceCommunication("Sensor disconnected: suspectedEndOfSession=\(suspectedEndOfSession)", type: .connection)
         if suspectedEndOfSession {

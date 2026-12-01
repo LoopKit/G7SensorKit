@@ -11,13 +11,8 @@ import LoopKit
 /// The watch reads the sensor itself; the phone leaves the note to its own status display.
 extension G7CGMManager {
     public var shortStatusNote: String? {
-        G7WatchDirectRead.needsCodeNote(for: needsCodeForSensor) ?? G7WatchDirectRead.searchingNote(isSearchingForSensor)
-    }
-
-    public var directReadNeed: CGMDirectReadNeed? { passedSensorNeed }
-
-    public func readIsFromThisSensor(syncIdentifier: String) -> Bool? {
-        syncIdentifierNamesThisSensor(syncIdentifier)
+        if let need = passedSensorNeed { return G7WatchDirectRead.note(for: need) }
+        return G7WatchDirectRead.searchingNote(isSearchingForSensor)
     }
 }
 

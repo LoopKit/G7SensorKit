@@ -425,4 +425,89 @@ class G7LifecycleAlertManagerTests: XCTestCase {
         XCTAssertTrue(manager.sensor(manager.sensor, didDiscoverNewSensor: "DXCM99", activatedAt: activatedAt, peripheralIdentifier: UUID()))
         XCTAssertEqual(manager.state.sensorID, "DXCM99")
     }
+
+    // MARK: - The watch's pairing request
+
+    /// The only alert a watch raises for its sensor, withdrawn when the pairing is accepted.
+    func testAWatchRaisesThePairingRequestAndWithdrawsItOncePaired() {
+        var phone = G7CGMManagerState()
+        phone.sensorID = "DXCM01"
+        phone.pairingCode = "1234"
+        let manager = makeManager(state: G7CGMManagerState.adopted(from: phone.sharedState))
+
+        manager.sensorDidConnect(manager.sensor, name: "DXCM01")
+        manager.sensorIsAwaitingPairingAcceptance(manager.sensor)
+        settle()
+        XCTAssertEqual(recorder.events, ["issue:pairingRequest"])
+
+        manager.sensor(manager.sensor, bondIsConfirmed: true)
+        settle()
+        XCTAssertEqual(recorder.events, ["issue:pairingRequest", "retract:pairingRequest"])
+
+        manager.sensorDisconnected(manager.sensor, suspectedEndOfSession: false)
+        settle()
+        XCTAssertEqual(recorder.events.count, 2, "nothing left to withdraw")
+    }
+
+    /// Unanswered, the sensor closes the link: withdrawn, and raised again at the next connection.
+    func testAnUnansweredPairingRequestIsWithdrawnWithTheLink() {
+        var phone = G7CGMManagerState()
+        phone.sensorID = "DXCM01"
+        phone.pairingCode = "1234"
+        let manager = makeManager(state: G7CGMManagerState.adopted(from: phone.sharedState))
+
+        for _ in 0..<2 {
+            manager.sensorDidConnect(manager.sensor, name: "DXCM01")
+            manager.sensorIsAwaitingPairingAcceptance(manager.sensor)
+            manager.sensorDisconnected(manager.sensor, suspectedEndOfSession: false)
+        }
+        settle()
+        XCTAssertEqual(recorder.events, ["issue:pairingRequest", "retract:pairingRequest", "issue:pairingRequest", "retract:pairingRequest"])
+    }
+
+    /// A phone pairs in its own settings: it raises no pairing request.
+    func testAPhoneRaisesNoPairingRequest() {
+        var state = G7CGMManagerState()
+        state.sensorID = "DXCM01"
+        let manager = makeManager(state: state)
+        manager.sensorIsAwaitingPairingAcceptance(manager.sensor)
+        manager.sensor(manager.sensor, bondIsConfirmed: true)
+        settle()
+        XCTAssertFalse(recorder.events.contains { $0.hasSuffix("pairingRequest") })
+    }
+
+    /// The phone raises the sensor's lifecycle alerts; the watch reading the same sensor does not repeat them.
+    func testAWatchLeavesTheSensorsLifecycleAlertsToThePhone() {
+        var phone = G7CGMManagerState()
+        phone.sensorID = "DXCM01"
+        phone.activatedAt = Date()
+        phone.pairingCode = "1234"
+        let manager = makeManager(state: G7CGMManagerState.adopted(from: phone.sharedState))
+        manager.sensorPairingDidNotFinish(manager.sensor)
+        manager.sensor(manager.sensor, didError: G7AuthenticatorError.challengeMismatch)
+        settle()
+        XCTAssertTrue(recorder.issued.isEmpty)
+    }
+
+    // MARK: - Whether it can read its sensor
+
+    func testDirectlyItCanReadTheSensorOnceItHasAKeyAndABond() {
+        var state = G7CGMManagerState()
+        state.sessionMode = .direct
+        state.sensorID = "DXCM01"
+        state.pairingCode = "1234"
+        XCTAssertFalse(makeManager(state: state).canReadSensor, "a code alone is not a pairing")
+        state.sharedKey = Data(repeating: 1, count: 16)
+        XCTAssertTrue(makeManager(state: state).canReadSensor)
+        state.bondPending = true
+        XCTAssertFalse(makeManager(state: state).canReadSensor, "no readings until the bond is confirmed")
+    }
+
+    func testAlongsideTheDexcomAppItCanReadTheSensorOnceFound() {
+        var state = G7CGMManagerState()
+        state.sessionMode = .eavesdropping
+        XCTAssertFalse(makeManager(state: state).canReadSensor)
+        state.sensorID = "DXCM01"
+        XCTAssertTrue(makeManager(state: state).canReadSensor)
+    }
 }
