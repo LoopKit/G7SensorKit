@@ -832,18 +832,22 @@ public final class G7Sensor: G7BluetoothManagerDelegate {
         // Ours by identifier once paired, even before the first reading has
         // supplied a sensor ID; otherwise the hand-off connection's events
         // went unlogged and its disconnect left the pending flags set.
-        if isOurSensor(peripheralManager) {
+        let ours = isOurSensor(peripheralManager)
+        if ours {
             shouldStopScanning = true
-            peripheralManager.peripheral.readRSSI()
             let name = credentials.sensorID ?? peripheralManager.peripheral.name ?? "sensor"
             delegateQueue.async {
                 self.delegate?.sensorDidConnect(self, name: name)
             }
         }
 
+        // readRSSI waits on bluetoothd, so it goes after the time-critical setup.
         switch mode {
         case .direct:
             authenticate(peripheralManager)
+            if ours {
+                peripheralManager.peripheral.readRSSI()
+            }
 
         case .eavesdropping:
             peripheralManager.perform { (peripheral) in
@@ -861,9 +865,17 @@ public final class G7Sensor: G7BluetoothManagerDelegate {
                         self.delegate?.sensor(self, didError: error)
                     }
                 }
+                if ours {
+                    peripheralManager.peripheral.readRSSI()
+                }
             }
         }
         return shouldStopScanning
+    }
+
+    // Control first: the reading arrives there about half a second after the link comes up.
+    func bluetoothManagerEarlySubscriptions(_ manager: G7BluetoothManager) -> [CGMServiceCharacteristicUUID] {
+        mode == .eavesdropping ? [.control, .authentication] : []
     }
 
     func bluetoothManager(_ manager: G7BluetoothManager, readyingFailed peripheralManager: G7PeripheralManager, with error: Error) {
@@ -1021,6 +1033,7 @@ public final class G7Sensor: G7BluetoothManagerDelegate {
                     }
                 }
                 pendingAuth = false
+                manager.readingReceivedOnCurrentLink = true
                 handleGlucoseMessage(message: glucoseMessage, peripheralManager: peripheralManager)
             } else {
                 delegateQueue.async {

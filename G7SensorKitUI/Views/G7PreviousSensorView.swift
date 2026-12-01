@@ -32,29 +32,6 @@ struct G7PreviousSensorView: View {
 
     var body: some View {
         List {
-            if let failureMessage = record.failureMessage {
-                Section {
-                    HStack(alignment: .top, spacing: 12) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundColor(guidanceColors.critical)
-                            .font(.title3)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(LocalizedString("Sensor Failed", comment: "Title of the failure notice on the previous sensor page"))
-                                .font(.headline)
-                            Text(failureMessage)
-                                .font(.subheadline)
-                                .foregroundColor(.secondary)
-                            if let failedAt = record.failedAt {
-                                Text(dateFormatter.string(from: failedAt))
-                                    .font(.subheadline)
-                                    .foregroundColor(.secondary)
-                            }
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-            }
-
             Section(header: Text(LocalizedString("Sensor", comment: "Section header for sensor details"))) {
                 G7SensorIdentityRows(
                     model: record.model?.displayName(sessionLength: record.sessionLength) ?? record.sensorID,
@@ -77,10 +54,24 @@ struct G7PreviousSensorView: View {
                         value: dateFormatter.string(from: pairedAt)
                     )
                 }
-                LabeledValueView(
-                    label: endLabel,
-                    value: dateFormatter.string(from: record.endedAt)
-                )
+                // When the failure was first seen; the state name itself stays in the issue report.
+                if showsFailureRow, let failedAt = record.failedAt {
+                    HStack {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundColor(guidanceColors.critical)
+                        Text(failureLabel)
+                        Spacer()
+                        Text(dateFormatter.string(from: failedAt))
+                            .foregroundColor(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+                if !showsFailureRow || record.endReason != .failed {
+                    LabeledValueView(
+                        label: endLabel,
+                        value: dateFormatter.string(from: record.endedAt)
+                    )
+                }
                 if let activatedAt = record.activatedAt {
                     LabeledValueView(
                         label: LocalizedString("Worn For", comment: "Row label for how long the previous sensor was in use"),
@@ -91,6 +82,17 @@ struct G7PreviousSensorView: View {
         }
         .insetGroupedListStyle()
         .navigationBarTitle(Text(LocalizedString("Previous Sensor", comment: "Navigation title of the previous sensor page")), displayMode: .inline)
+    }
+
+    private var showsFailureRow: Bool {
+        record.failureMessage != nil && record.failedAt != nil
+    }
+
+    private var failureLabel: String {
+        if record.failureMessage == String(describing: AlgorithmState.State.transmitterFailed) {
+            return LocalizedString("Transmitter Failed", comment: "Row label for when the previous sensor's transmitter was first seen to have failed")
+        }
+        return LocalizedString("Sensor Failed", comment: "Row label for when the previous sensor was first seen to have failed")
     }
 
     private var endLabel: String {
