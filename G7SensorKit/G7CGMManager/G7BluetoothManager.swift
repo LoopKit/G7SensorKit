@@ -83,6 +83,29 @@ protocol G7BluetoothManagerDelegate: AnyObject {
     /// - Parameters:
     ///   - manager: The bluetooth manager
     func peripheralDidDisconnect(_ manager: G7BluetoothManager, peripheralManager: G7PeripheralManager, wasRemoteDisconnect: Bool)
+
+    /// Characteristics to subscribe to straight from didConnect, ahead of the queued setup.
+    func bluetoothManagerEarlySubscriptions(_ manager: G7BluetoothManager) -> [CGMServiceCharacteristicUUID]
+}
+
+extension G7BluetoothManagerDelegate {
+    func bluetoothManagerEarlySubscriptions(_ manager: G7BluetoothManager) -> [CGMServiceCharacteristicUUID] { [] }
+}
+
+/// performExpiringActivity, once-only: `onEnd` runs when `wait` elapses, when the system ends the
+/// hold, or when the returned release closure is called — whichever first, exactly once.
+@discardableResult
+func holdProcess(reason: String, upTo wait: TimeInterval, onEnd: @escaping (_ systemEnded: Bool) -> Void = { _ in }) -> () -> Void {
+    let gate = DispatchSemaphore(value: 0)
+    let once = NSLock(); var done = false
+    let end: (Bool) -> Void = { s in once.lock(); let first = !done; done = true; once.unlock(); if first { onEnd(s) } }
+    DispatchQueue.global(qos: .userInitiated).async {
+        ProcessInfo.processInfo.performExpiringActivity(withReason: reason) { expired in
+            if expired { end(true); gate.signal(); return }
+            _ = gate.wait(timeout: .now() + wait); end(false)
+        }
+    }
+    return { gate.signal() }
 }
 
 
@@ -123,6 +146,17 @@ class G7BluetoothManager: NSObject {
     // MARK: - Synchronization
 
     private let managerQueue = DispatchQueue(label: "com.loudnate.CGMBLEKit.bluetoothManagerQueue", qos: .unspecified)
+
+    /// The sensor advertises for other displays for ~20–24 s after closing a link; a connect into
+    /// that tail fails, and repeated failures make CoreBluetooth demand a very strong signal.
+    /// Whole seconds: CoreBluetooth rejects a fractional start delay as an invalid parameter.
+    static let reconnectStartDelay = 30
+
+    /// Isolated to `managerQueue`. Without a reading the sensor may serve another link right away, so reconnect without the delay.
+    var readingReceivedOnCurrentLink = false
+
+    /// Keeps the app running from link-up until the reconnect is lodged. Confined to `managerQueue`.
+    private var releaseLinkHold: (() -> Void)?
 
     override init() {
         super.init()
@@ -190,6 +224,10 @@ class G7BluetoothManager: NSObject {
             if self.activePeripheralIdentifier == nil {
                 self.log.default("Discovered peripheral from connectionEventDidOccur %{public}@", peripheral.identifier.uuidString)
                 self.handleDiscoveredPeripheral(peripheral)
+            } else if event == .peerConnected, peripheral.identifier == self.activePeripheralIdentifier,
+                      peripheral.state == .disconnected {
+                self.log.default("Connecting on peer-connected event")
+                self.handleDiscoveredPeripheral(peripheral)
             }
         }
     }
@@ -236,19 +274,45 @@ class G7BluetoothManager: NSObject {
         }
     }
 
-    /**
+    /// Lodges the active peripheral's reconnect at once, so it stands even if the app is suspended,
+    /// with a start delay that lets the sensor's advertising tail pass first.
+    private func reconnectAfterAdvertisingTail(_ peripheral: CBPeripheral) {
+        dispatchPrecondition(condition: .onQueue(managerQueue))
+        log.default("Reconnecting with a %d s start delay", G7BluetoothManager.reconnectStartDelay)
+        handleDiscoveredPeripheral(peripheral, connectOptions: [CBConnectPeripheralOptionStartDelayKey: NSNumber(value: G7BluetoothManager.reconnectStartDelay)])
+    }
 
-     Persistent connections don't seem to work with the transmitter shutoff: The OS won't re-wake the
-     app unless it's scanning.
+    /// An active peripheral reconnects on its own; anything else rescans.
+    private func resumeAfterLinkEnded(_ peripheral: CBPeripheral) {
+        dispatchPrecondition(condition: .onQueue(managerQueue))
+        if peripheral == activePeripheral, centralManager.state == .poweredOn {
+            if readingReceivedOnCurrentLink {
+                readingReceivedOnCurrentLink = false
+                reconnectAfterAdvertisingTail(peripheral)
+            } else {
+                log.default("Reconnecting without a start delay: no reading on the last link")
+                handleDiscoveredPeripheral(peripheral)
+            }
+            releaseLinkHold?()
+            releaseLinkHold = nil
+            return
+        }
+        log.default("Rescanning after a 2 s sleep")
+        holdLink(reason: "G7 reconnect", upTo: 10)
+        managerQueue.asyncAfter(deadline: .now() + 2) {
+            self.managerQueue_scanForPeripheral()
+            self.releaseLinkHold?()
+            self.releaseLinkHold = nil
+        }
+    }
 
-     The sleep gives the transmitter time to shut down, but keeps the app running.
-
-     */
-    fileprivate func scanAfterDelay() {
-        DispatchQueue.global(qos: .utility).async {
-            Thread.sleep(forTimeInterval: 2)
-
-            self.scanForPeripheral()
+    private func holdLink(reason: String, upTo wait: TimeInterval) {
+        dispatchPrecondition(condition: .onQueue(managerQueue))
+        releaseLinkHold?()
+        releaseLinkHold = holdProcess(reason: reason, upTo: wait) { [weak self] systemEnded in
+            if systemEnded {
+                self?.log.default("System ended the hold for %{public}@", reason)
+            }
         }
     }
 
@@ -274,7 +338,7 @@ class G7BluetoothManager: NSObject {
         return isConnected
     }
 
-    private func handleDiscoveredPeripheral(_ peripheral: CBPeripheral) {
+    private func handleDiscoveredPeripheral(_ peripheral: CBPeripheral, connectOptions: [String: Any]? = nil) {
         dispatchPrecondition(condition: .onQueue(managerQueue))
 
         if let delegate = delegate {
@@ -293,7 +357,7 @@ class G7BluetoothManager: NSObject {
                     activePeripheralManager?.delegate = self
                 }
                 self.managedPeripherals[peripheral.identifier] = activePeripheralManager
-                self.centralManager.connect(peripheral)
+                self.centralManager.connect(peripheral, options: connectOptions)
 
             case .connect:
                 log.default("Connecting to peripheral: %{public}@", peripheral.identifier.uuidString)
@@ -364,8 +428,17 @@ extension G7BluetoothManager: CBCentralManagerDelegate {
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         dispatchPrecondition(condition: .onQueue(managerQueue))
+        // Start discovery before anything else; a shared link can end within a couple of seconds.
+        if peripheral == activePeripheral, let peripheralManager = managedPeripherals[peripheral.identifier] {
+            peripheralManager.startEarlySetup(subscribing: delegate?.bluetoothManagerEarlySubscriptions(self) ?? [])
+        }
 
         log.default("%{public}@: %{public}@", #function, peripheral)
+
+        if peripheral == activePeripheral {
+            readingReceivedOnCurrentLink = false
+            holdLink(reason: "G7 link", upTo: 30)
+        }
 
         if let peripheralManager = managedPeripherals[peripheral.identifier] {
             peripheralManager.centralManager(central, didConnect: peripheral)
@@ -390,6 +463,7 @@ extension G7BluetoothManager: CBCentralManagerDelegate {
         }
 
         if let peripheralManager = managedPeripherals[peripheral.identifier] {
+            peripheralManager.endEarlySetup()
             let remoteDisconnect: Bool
             if let error = error as NSError?, CBError(_nsError: error).code == .peripheralDisconnected {
                 remoteDisconnect = true
@@ -403,7 +477,7 @@ extension G7BluetoothManager: CBCentralManagerDelegate {
             managedPeripherals.removeValue(forKey: peripheral.identifier)
         }
 
-        scanAfterDelay()
+        resumeAfterLinkEnded(peripheral)
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
@@ -418,7 +492,7 @@ extension G7BluetoothManager: CBCentralManagerDelegate {
             managedPeripherals.removeValue(forKey: peripheral.identifier)
         }
 
-        scanAfterDelay()
+        resumeAfterLinkEnded(peripheral)
     }
 }
 

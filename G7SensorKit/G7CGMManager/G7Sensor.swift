@@ -83,6 +83,8 @@ public final class G7Sensor: G7BluetoothManagerDelegate {
 
     /// Used to detect connections that do not authenticate, signalling possible sensor switchover
     private var pendingAuth: Bool = false
+    /// The sensor answers on control only within an authenticated session.
+    private var controlResponseOnCurrentLink = false
 
     /// The backfill data buffer
     private var backfillBuffer: [G7BackfillMessage] = []
@@ -200,6 +202,8 @@ public final class G7Sensor: G7BluetoothManagerDelegate {
         }
 
         peripheralManager.perform { (peripheral) in
+            // Control first: the reading arrives there about half a second after the link comes up.
+            self.listenToControlBeforeAuthentication(peripheral)
             // .default so this survives into a sysdiagnose: info and debug are
             // memory-only and are not written to the log archive, which makes the
             // auth handshake invisible in field diagnostics.
@@ -207,7 +211,6 @@ public final class G7Sensor: G7BluetoothManagerDelegate {
             do {
                 try peripheral.listenToCharacteristic(.authentication)
                 self.pendingAuth = true
-                self.listenToControlBeforeAuthentication(peripheral)
             } catch let error {
                 self.delegateQueue.async {
                     self.delegate?.sensor(self, didError: error)
@@ -215,6 +218,11 @@ public final class G7Sensor: G7BluetoothManagerDelegate {
             }
         }
         return shouldStopScanning
+    }
+
+    // Control first: the reading arrives there about half a second after the link comes up.
+    func bluetoothManagerEarlySubscriptions(_ manager: G7BluetoothManager) -> [CGMServiceCharacteristicUUID] {
+        [.control, .authentication]
     }
 
     func bluetoothManager(_ manager: G7BluetoothManager, readyingFailed peripheralManager: G7PeripheralManager, with error: Error) {
@@ -232,12 +240,13 @@ public final class G7Sensor: G7BluetoothManagerDelegate {
             let suspectedEndOfSession: Bool
 
             self.log.info("Sensor disconnected: wasRemoteDisconnect:%{public}@", String(describing: wasRemoteDisconnect))
-            if pendingAuth, wasRemoteDisconnect {
+            if pendingAuth, wasRemoteDisconnect, !controlResponseOnCurrentLink {
                 suspectedEndOfSession = true // Normal disconnect without auth is likely that G7 app stopped this session
             } else {
                 suspectedEndOfSession = false
             }
             pendingAuth = false
+            controlResponseOnCurrentLink = false
 
             delegateQueue.async {
                 self.delegate?.sensorDisconnected(self, suspectedEndOfSession: suspectedEndOfSession)
@@ -270,6 +279,7 @@ public final class G7Sensor: G7BluetoothManagerDelegate {
     func bluetoothManager(_ manager: G7BluetoothManager, peripheralManager: G7PeripheralManager, didReceiveControlResponse response: Data) {
 
         guard response.count > 0 else { return }
+        controlResponseOnCurrentLink = true
 
         log.default("Received control response: %{public}@", response.hexadecimalString)
 
@@ -283,6 +293,7 @@ public final class G7Sensor: G7BluetoothManagerDelegate {
                     }
                 }
                 pendingAuth = false
+                manager.readingReceivedOnCurrentLink = true
                 handleGlucoseMessage(message: glucoseMessage, peripheralManager: peripheralManager)
             } else {
                 delegateQueue.async {
