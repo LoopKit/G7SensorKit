@@ -375,7 +375,7 @@ final class G7WatchAcquisition: G7AcquisitionArm {
 /// on the phone and reaches the watch in the manager's exported configuration (`sharedState`).
 public enum G7WatchDirectRead {
     /// Glance note while the watch scans for a sensor it has never connected to.
-    public static func searchingNote(_ searching: Bool) -> String? {
+    static func searchingNote(_ searching: Bool) -> String? {
         searching ? LocalizedString("Looking for your sensor. Keep the app open; this takes about 5 minutes. If your watch asks to pair with the sensor, accept.", comment: "Watch note while it searches for a G7 it has never connected to") : nil
     }
 

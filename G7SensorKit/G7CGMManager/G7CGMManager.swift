@@ -340,9 +340,6 @@ public class G7CGMManager: CGMManager {
         sensor.needsVersionInfo = state.extendedVersion == nil || state.transmitterVersion == nil
     }
 
-    /// The sensor a direct connection would reach without a pairing code or key; nil once one exists.
-    public var needsCodeForSensor: String? { sensor.needsCodeForSensor }
-
     /// Scanning for a sensor this manager has never connected to.
     public var isSearchingForSensor: Bool { sensor.isSearchingForSensor }
 
