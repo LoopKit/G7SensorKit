@@ -130,17 +130,8 @@ public class G7CGMManager: CGMManager {
         return isLinkUp ? .checkingCode : .firstConnection
     }
 
-    /// Directly, once it holds its own key and the sensor has confirmed this device's Bluetooth bond;
-    /// alongside the Dexcom app, once it has found the sensor.
-    public var canReadSensor: Bool {
-        switch state.sessionMode {
-        case .direct: return state.sharedKey != nil && !state.bondPending
-        case .eavesdropping: return state.sensorID != nil
-        }
-    }
-
     /// What status observers were last told: they hear only of a change.
-    private let lockedReportedStatus = Locked<(status: CGMManagerStatus, searching: Bool, note: String?, canRead: Bool)?>(nil)
+    private let lockedReportedStatus = Locked<(status: CGMManagerStatus, searching: Bool, note: String?)?>(nil)
 
     public weak var cgmManagerDelegate: CGMManagerDelegate? {
         get {
@@ -243,7 +234,9 @@ public class G7CGMManager: CGMManager {
         case .unpaired, .searching, .expired, .failed:
             hasValidSensorSession = false
         case .connecting, .warmup, .ok, .gracePeriod:
-            hasValidSensorSession = true
+            // A manager passed its sensor by another controller has no readings to expect until it holds
+            // its own key and Bluetooth bond; `shortStatusNote` says what it still needs.
+            hasValidSensorSession = passedSensorNeed == nil
         }
         return CGMManagerStatus(hasValidSensorSession: hasValidSensorSession, lastCommunicationDate: lastConnect, device: device)
     }
@@ -889,12 +882,11 @@ extension G7CGMManager {
     /// On a change of the status, or of the search or the note, which live in the sensor.
     private func notifyStatusObservers() {
         let status = cgmManagerStatus
-        let reported = (status: status, searching: isSearchingForSensor, note: shortStatusNote, canRead: canReadSensor)
+        let reported = (status: status, searching: isSearchingForSensor, note: shortStatusNote)
         var changed = false
         lockedReportedStatus.mutate { last in
             if let previous = last, previous.status == reported.status,
-               previous.searching == reported.searching, previous.note == reported.note,
-               previous.canRead == reported.canRead { return }
+               previous.searching == reported.searching, previous.note == reported.note { return }
             last = reported
             changed = true
         }

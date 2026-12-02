@@ -489,25 +489,41 @@ class G7LifecycleAlertManagerTests: XCTestCase {
         XCTAssertTrue(recorder.issued.isEmpty)
     }
 
-    // MARK: - Whether it can read its sensor
+    // MARK: - A sensor session on a device passed its sensor
 
-    func testDirectlyItCanReadTheSensorOnceItHasAKeyAndABond() {
+    func testADevicePassedItsSensorHasNoSessionUntilItHasAKeyAndABond() {
+        var state = G7CGMManagerState()
+        state.sessionMode = .direct
+        state.configuredByAnotherController = true
+        state.sensorID = "DXCM01"
+        state.pairingCode = "1234"
+        XCTAssertFalse(makeManager(state: state).cgmManagerStatus.hasValidSensorSession, "a code alone is not a pairing")
+        state.sharedKey = Data(repeating: 1, count: 16)
+        XCTAssertTrue(makeManager(state: state).cgmManagerStatus.hasValidSensorSession)
+        state.bondPending = true
+        XCTAssertFalse(makeManager(state: state).cgmManagerStatus.hasValidSensorSession, "no readings until the bond is confirmed")
+    }
+
+    func testASensorPastItsSessionHasNoSession() {
+        var state = G7CGMManagerState()
+        state.sessionMode = .direct
+        state.configuredByAnotherController = true
+        state.sensorID = "DXCM01"
+        state.sharedKey = Data(repeating: 1, count: 16)
+        state.activatedAt = Date(timeIntervalSinceNow: -.hours(24 * 30))
+        let manager = makeManager(state: state)
+        XCTAssertEqual(manager.lifecycleState, .expired)
+        XCTAssertFalse(manager.cgmManagerStatus.hasValidSensorSession)
+    }
+
+    func testAPhonesSessionDoesNotDependOnItsKeyOrBond() {
         var state = G7CGMManagerState()
         state.sessionMode = .direct
         state.sensorID = "DXCM01"
         state.pairingCode = "1234"
-        XCTAssertFalse(makeManager(state: state).canReadSensor, "a code alone is not a pairing")
+        XCTAssertTrue(makeManager(state: state).cgmManagerStatus.hasValidSensorSession)
         state.sharedKey = Data(repeating: 1, count: 16)
-        XCTAssertTrue(makeManager(state: state).canReadSensor)
         state.bondPending = true
-        XCTAssertFalse(makeManager(state: state).canReadSensor, "no readings until the bond is confirmed")
-    }
-
-    func testAlongsideTheDexcomAppItCanReadTheSensorOnceFound() {
-        var state = G7CGMManagerState()
-        state.sessionMode = .eavesdropping
-        XCTAssertFalse(makeManager(state: state).canReadSensor)
-        state.sensorID = "DXCM01"
-        XCTAssertTrue(makeManager(state: state).canReadSensor)
+        XCTAssertTrue(makeManager(state: state).cgmManagerStatus.hasValidSensorSession, "as before: the phone pairs on its setup screen")
     }
 }

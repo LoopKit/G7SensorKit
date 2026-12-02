@@ -276,21 +276,21 @@ final class G7DeviceHandoffTests: XCTestCase {
         XCTAssertNil(manager.passedSensorNeed)
     }
 
-    /// The sensor is forgotten in the watch's Bluetooth settings: the watch can't read it until the next
+    /// The sensor is forgotten in the watch's Bluetooth settings: the watch has no session with it until the next
     /// connection says whether the bond is there, and a relaunch in between remembers that.
     func testAForgottenSensorCannotBeReadUntilItConfirmsTheBond() {
         var adopted = G7CGMManagerState.adopted(from: phoneState.sharedState)
         adopted.sharedKey = Data(repeating: 1, count: 16)
         let manager = makeManager(state: adopted)
-        XCTAssertTrue(manager.canReadSensor)
+        XCTAssertTrue(manager.cgmManagerStatus.hasValidSensorSession)
 
         manager.sensorBondMayBeGone(manager.sensor)
-        XCTAssertFalse(manager.canReadSensor)
+        XCTAssertFalse(manager.cgmManagerStatus.hasValidSensorSession)
         XCTAssertEqual(manager.passedSensorNeed, .firstConnection)
-        XCTAssertFalse(makeManager(state: G7CGMManagerState(rawValue: manager.rawState)).canReadSensor)
+        XCTAssertFalse(makeManager(state: G7CGMManagerState(rawValue: manager.rawState)).cgmManagerStatus.hasValidSensorSession)
 
         manager.sensor(manager.sensor, bondIsConfirmed: true)
-        XCTAssertTrue(manager.canReadSensor, "the bond was intact")
+        XCTAssertTrue(manager.cgmManagerStatus.hasValidSensorSession, "the bond was intact")
     }
 
     /// A watch that was bonded and lost its bond, with the app on screen: the handshake waits at the

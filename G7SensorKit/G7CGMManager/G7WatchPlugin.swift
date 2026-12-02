@@ -12,7 +12,11 @@ import LoopKit
 extension G7CGMManager {
     public var shortStatusNote: String? {
         if let need = passedSensorNeed { return G7WatchDirectRead.note(for: need) }
-        return G7WatchDirectRead.searchingNote(isSearchingForSensor)
+        switch lifecycleState {
+        case .expired: return AlgorithmState.known(.expired).localizedDescription
+        case .failed: return AlgorithmState.known(.sensorFailed).localizedDescription
+        default: return G7WatchDirectRead.searchingNote(isSearchingForSensor)
+        }
     }
 }
 
