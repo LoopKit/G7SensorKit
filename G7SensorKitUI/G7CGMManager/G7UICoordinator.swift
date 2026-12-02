@@ -76,9 +76,10 @@ class G7UICoordinator: UINavigationController, CGMManagerOnboarding, CompletionN
         setViewControllers([viewController(for: start)], animated: false)
     }
 
-    private func hostingController<Content: View>(_ content: Content, largeTitle: Bool = true) -> UIViewController {
+    private func hostingController<Content: View>(_ content: Content, largeTitle: Bool = true, isModalInPresentation: Bool = true) -> UIViewController {
         let hostingController = DismissibleHostingController(
             content: content.environment(\.appName, Bundle.main.bundleDisplayName),
+            isModalInPresentation: isModalInPresentation,
             colorPalette: colorPalette
         )
         hostingController.navigationItem.largeTitleDisplayMode = largeTitle ? .automatic : .never
@@ -249,7 +250,7 @@ class G7UICoordinator: UINavigationController, CGMManagerOnboarding, CompletionN
                 pairCurrentSensor: { [weak self] in self?.beginPairingFlow(newSensor: false) },
                 viewModel: G7SettingsViewModel(cgmManager: cgmManager!, displayGlucosePreference: displayGlucosePreference)
             )
-            return hostingController(view)
+            return hostingController(view, isModalInPresentation: false)
         }
     }
 
