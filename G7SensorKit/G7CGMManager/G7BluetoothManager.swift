@@ -17,6 +17,8 @@ import os.log
 
 enum PeripheralConnectionCommand {
     case connect
+    /// Connect to learn which sensor this is; spaced out unless another app has just connected to it.
+    case identify
     case makeActive
     case ignore
 }
@@ -269,6 +271,11 @@ class G7BluetoothManager: NSObject {
     /// Keeps the app running from link-up until the reconnect is lodged. Confined to `managerQueue`.
     private var releaseLinkHold: (() -> Void)?
 
+    /// A scan finds an unidentified sensor whenever no other app holds it, so identify links from a
+    /// scan are spaced out; one on a peer-connected event goes straight away. Confined to `managerQueue`.
+    static let identifyConnectInterval: TimeInterval = 5 * 60
+    private var lastIdentifyConnect: [UUID: Date] = [:]
+
     /// There is exactly one of these per session, and a pairing run borrows
     /// it rather than building a second: only one central per app may claim
     /// the restore identifier, and sharing the central is what lets the
@@ -394,8 +401,10 @@ class G7BluetoothManager: NSObject {
     func centralManager(_ central: CBCentralManager, connectionEventDidOccur event: CBConnectionEvent, for peripheral: CBPeripheral) {
         managerQueue.async {
             if self.activePeripheralIdentifier == nil {
+                // Our own link ending fires peerDisconnected; reconnecting on it kept an unidentified sensor busy.
+                guard event == .peerConnected, peripheral.state == .disconnected else { return }
                 self.log.default("Discovered peripheral from connectionEventDidOccur %{public}@", peripheral.identifier.uuidString)
-                self.handleDiscoveredPeripheral(peripheral)
+                self.handleDiscoveredPeripheral(peripheral, peerConnected: true)
             } else if event == .peerConnected, peripheral.identifier == self.activePeripheralIdentifier,
                       peripheral.state == .disconnected {
                 self.reconnectLog("Connecting on peer-connected event")
@@ -607,7 +616,7 @@ class G7BluetoothManager: NSObject {
         return G7PeripheralManager(peripheral: peripheral, configuration: .dexcomG7, centralManager: centralManager)
     }
 
-    func handleDiscoveredPeripheral(_ peripheral: CBPeripheral, advertisementData: [String: Any] = [:], rssi: NSNumber = 127, connectOptions: [String: Any]? = nil) {
+    func handleDiscoveredPeripheral(_ peripheral: CBPeripheral, advertisementData: [String: Any] = [:], rssi: NSNumber = 127, connectOptions: [String: Any]? = nil, peerConnected: Bool = false) {
         dispatchPrecondition(condition: .onQueue(managerQueue))
 
         if let delegate = delegate {
@@ -630,6 +639,18 @@ class G7BluetoothManager: NSObject {
                 } else {
                     self.centralManager.connect(peripheral, options: connectOptions)
                 }
+
+            case .identify:
+                if !peerConnected, peripheral.state == .disconnected,
+                   let last = lastIdentifyConnect[peripheral.identifier],
+                   Date().timeIntervalSince(last) < Self.identifyConnectInterval {
+                    log.default("Not connecting to %{public}@: identify link less than %d s ago", peripheral.identifier.uuidString, Int(Self.identifyConnectInterval))
+                    return
+                }
+                if peripheral.state == .disconnected {
+                    lastIdentifyConnect[peripheral.identifier] = Date()
+                }
+                fallthrough
 
             case .connect:
                 // Pairing hears repeat advertisements from the same candidate;
