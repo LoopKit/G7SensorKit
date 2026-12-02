@@ -10,6 +10,8 @@ import Foundation
 import CoreBluetooth
 #if os(watchOS)
 import WatchKit
+#else
+import UIKit
 #endif
 import LoopKit
 import os.log
@@ -602,7 +604,7 @@ public final class G7Sensor: G7BluetoothManagerDelegate {
         }
 
         let unansweredHolds = lockedUnansweredHolds.value
-        if unansweredHolds >= G7Sensor.maximumUnansweredHolds, !appPresence.canShowPairingRequest {
+        if unansweredHolds >= G7Sensor.maximumUnansweredHolds, holdsPairingRequest {
             logToDevice("Not pairing from the background: the last \(unansweredHolds) connections were kept for the pairing request and none was answered. The next one with the app on screen pairs", type: .connection)
             return
         }
@@ -620,7 +622,7 @@ public final class G7Sensor: G7BluetoothManagerDelegate {
         authenticator.logHandler = { [weak self] message in
             self?.logToDevice(message, type: .connection)
         }
-        authenticator.shouldHoldBondRequest = { [appPresence] in !appPresence.canShowPairingRequest }
+        authenticator.shouldHoldBondRequest = { [weak self] in self?.holdsPairingRequest ?? false }
         authenticator.bondStepHandler = { [weak self] in
             guard let self = self else { return }
             self.delegateQueue.async {
@@ -669,13 +671,20 @@ public final class G7Sensor: G7BluetoothManagerDelegate {
         }
     }
 
+    /// Whether the pairing request waits for the app to come on screen: for a manager passed its sensor by
+    /// another controller, which pairs wherever the sensor finds it. One set up here pairs on its own setup
+    /// screen, in front, and never holds.
+    var holdsPairingRequest: Bool {
+        lockedCredentials.value.configuredByAnotherController && !appPresence.isOnScreen
+    }
+
     /// The handshake stopped before the bond request and the sensor is keeping the link. The bond request
     /// goes out when the app comes on screen; if the link closes first, the next connection starts again.
     private func holdBond(on peripheralManager: G7PeripheralManager, authenticator: G7Authenticator) {
         lockedHeldBond.value = (peripheralManager, authenticator)
         logToDevice("The sensor is keeping the link for the pairing request; waiting for the app to come on screen", type: .connection)
         // The app may have come on screen while the handshake ran.
-        if appPresence.canShowPairingRequest {
+        if appPresence.isOnScreen {
             requestHeldBond()
         }
     }
@@ -1225,12 +1234,12 @@ fileprivate extension G7PeripheralManager {
     }
 }
 
-/// Whether the system can show its Bluetooth pairing request for this app now.
+/// Whether the app is on screen, where the system can show its Bluetooth pairing request.
 ///
 /// A sensor asks each new display for a Bluetooth bond, once. A watch shows that request only for the app
 /// on screen: for an app in the background it refuses at once, and the sensor closes the link (seen
-/// 2026-11-24: 24 of 24 refused in the background, 6 of 6 shown with the app in front). On a phone the
-/// handshake is as it was: this always says yes there.
+/// 2026-11-24: 24 of 24 refused in the background, 6 of 6 shown with the app in front). The sensor holds
+/// the request back only for a manager passed its sensor by another controller (`G7Sensor`).
 ///
 /// Only direct mode pairs. The watch always reads the sensor directly, as a display of its own with its
 /// own key and bond, whether the phone runs alongside the Dexcom app or connects directly. A phone
@@ -1265,11 +1274,20 @@ final class G7AppPresence {
             self.setOnScreen(WKApplication.shared().applicationState == .active)
         }
         #else
+        // An app extension cannot read the app's state, so the start is assumed on screen; the
+        // notifications follow it from there.
         lockedOnScreen = Locked(true)
+        let center = NotificationCenter.default
+        center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.setOnScreen(true)
+        }
+        center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.setOnScreen(false)
+        }
         #endif
     }
 
-    var canShowPairingRequest: Bool { lockedOnScreen.value }
+    var isOnScreen: Bool { lockedOnScreen.value }
 
     func setOnScreen(_ onScreen: Bool) {
         var cameOnScreen = false

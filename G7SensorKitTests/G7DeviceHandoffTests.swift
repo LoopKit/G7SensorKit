@@ -330,18 +330,35 @@ final class G7DeviceHandoffTests: XCTestCase {
 
     func testComingOnScreenIsAnnouncedOnce() {
         let presence = G7AppPresence(onScreen: false)
-        XCTAssertFalse(presence.canShowPairingRequest)
+        XCTAssertFalse(presence.isOnScreen)
         let announced = expectation(forNotification: G7AppPresence.didComeOnScreen, object: presence)
         presence.setOnScreen(true)
         wait(for: [announced], timeout: 1)
-        XCTAssertTrue(presence.canShowPairingRequest)
+        XCTAssertTrue(presence.isOnScreen)
 
         let again = expectation(forNotification: G7AppPresence.didComeOnScreen, object: presence)
         again.isInverted = true
         presence.setOnScreen(true)
         wait(for: [again], timeout: 0.2)
         presence.setOnScreen(false)
-        XCTAssertFalse(presence.canShowPairingRequest)
+        XCTAssertFalse(presence.isOnScreen)
+    }
+
+    /// The pairing request waits for the app only on a manager passed its sensor by another controller;
+    /// one set up here never holds it, on screen or not. Decided by the manager's role, not the platform.
+    func testOnlyAPassedManagerHoldsThePairingRequest() {
+        let away = G7AppPresence(onScreen: false)
+        let passed = G7CGMManagerState.adopted(from: phoneState.sharedState)
+        let passedSensor = G7Sensor(mode: passed.sessionMode, credentials: passed.sensorCredentials,
+                                    bluetoothManager: TestBluetoothManager(), appPresence: away)
+        XCTAssertTrue(passedSensor.holdsPairingRequest)
+        away.setOnScreen(true)
+        XCTAssertFalse(passedSensor.holdsPairingRequest, "on screen, the request goes out")
+
+        let hidden = G7AppPresence(onScreen: false)
+        let ownSensor = G7Sensor(mode: phoneState.sessionMode, credentials: phoneState.sensorCredentials,
+                                 bluetoothManager: TestBluetoothManager(), appPresence: hidden)
+        XCTAssertFalse(ownSensor.holdsPairingRequest, "a manager set up here pairs on its setup screen")
     }
 
     func testAManagerSetUpHereKeepsItsOwnSensor() {
