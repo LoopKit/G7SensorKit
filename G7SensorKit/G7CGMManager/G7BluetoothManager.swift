@@ -158,6 +158,11 @@ class G7BluetoothManager: NSObject {
     /// Keeps the app running from link-up until the reconnect is lodged. Confined to `managerQueue`.
     private var releaseLinkHold: (() -> Void)?
 
+    /// A scan finds an unidentified sensor whenever no other app holds it, so identify links from a
+    /// scan are spaced out; one on a peer-connected event goes straight away. Confined to `managerQueue`.
+    static let identifyConnectInterval: TimeInterval = 5 * 60
+    private var lastIdentifyConnect: [UUID: Date] = [:]
+
     override init() {
         super.init()
 
@@ -222,8 +227,10 @@ class G7BluetoothManager: NSObject {
     func centralManager(_ central: CBCentralManager, connectionEventDidOccur event: CBConnectionEvent, for peripheral: CBPeripheral) {
         managerQueue.async {
             if self.activePeripheralIdentifier == nil {
+                // Our own link ending fires peerDisconnected; reconnecting on it kept an unidentified sensor busy.
+                guard event == .peerConnected, peripheral.state == .disconnected else { return }
                 self.log.default("Discovered peripheral from connectionEventDidOccur %{public}@", peripheral.identifier.uuidString)
-                self.handleDiscoveredPeripheral(peripheral)
+                self.handleDiscoveredPeripheral(peripheral, peerConnected: true)
             } else if event == .peerConnected, peripheral.identifier == self.activePeripheralIdentifier,
                       peripheral.state == .disconnected {
                 self.log.default("Connecting on peer-connected event")
@@ -338,7 +345,7 @@ class G7BluetoothManager: NSObject {
         return isConnected
     }
 
-    private func handleDiscoveredPeripheral(_ peripheral: CBPeripheral, connectOptions: [String: Any]? = nil) {
+    private func handleDiscoveredPeripheral(_ peripheral: CBPeripheral, connectOptions: [String: Any]? = nil, peerConnected: Bool = false) {
         dispatchPrecondition(condition: .onQueue(managerQueue))
 
         if let delegate = delegate {
@@ -360,6 +367,15 @@ class G7BluetoothManager: NSObject {
                 self.centralManager.connect(peripheral, options: connectOptions)
 
             case .connect:
+                if !peerConnected, peripheral.state == .disconnected,
+                   let last = lastIdentifyConnect[peripheral.identifier],
+                   Date().timeIntervalSince(last) < Self.identifyConnectInterval {
+                    log.default("Not connecting to %{public}@: identify link less than %d s ago", peripheral.identifier.uuidString, Int(Self.identifyConnectInterval))
+                    return
+                }
+                if peripheral.state == .disconnected {
+                    lastIdentifyConnect[peripheral.identifier] = Date()
+                }
                 log.default("Connecting to peripheral: %{public}@", peripheral.identifier.uuidString)
                 self.centralManager.connect(peripheral)
                 let peripheralManager = G7PeripheralManager(
