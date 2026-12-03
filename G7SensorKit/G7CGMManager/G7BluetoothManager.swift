@@ -276,6 +276,9 @@ class G7BluetoothManager: NSObject {
     static let identifyConnectInterval: TimeInterval = 5 * 60
     private var lastIdentifyConnect: [UUID: Date] = [:]
 
+    /// Restored before Bluetooth is on, when a connect would be dropped. Confined to `managerQueue`.
+    private var restoredPeripherals: [CBPeripheral] = []
+
     /// There is exactly one of these per session, and a pairing run borrows
     /// it rather than building a second: only one central per app may claim
     /// the restore identifier, and sharing the central is what lets the
@@ -693,6 +696,7 @@ extension G7BluetoothManager: CBCentralManagerDelegate {
 
         switch central.state {
         case .poweredOn:
+            managerQueue_handleRestoredPeripherals()
             managerQueue_scanForPeripheral()
         case .unknown, .unsupported:
             // Possibly CoreBluetooth's false report (see `schedulePoweredOnRecheck`): on a watch, a second
@@ -727,10 +731,35 @@ extension G7BluetoothManager: CBCentralManagerDelegate {
                 + peripherals.map { "\($0.name ?? "unnamed") state=\($0.state.rawValue)" }.joined(separator: ", ")
             log.default("%{public}@", line)
             delegate?.bluetoothManager(self, logEvent: line)
-            for peripheral in peripherals {
-                log.default("Restoring peripheral from state: %{public}@", peripheral.identifier.uuidString)
-                handleDiscoveredPeripheral(peripheral)
-                acquisitionArm?.restored(peripheral)
+            if acquisitionArm != nil {
+                for peripheral in peripherals {
+                    log.default("Restoring peripheral from state: %{public}@", peripheral.identifier.uuidString)
+                    handleDiscoveredPeripheral(peripheral)
+                    acquisitionArm?.restored(peripheral)
+                }
+            } else {
+                restoredPeripherals = peripherals
+                if central.state == .poweredOn {
+                    managerQueue_handleRestoredPeripherals()
+                }
+            }
+        }
+    }
+
+    // CoreBluetooth drops a connect made before power-on, leaving a restored peripheral
+    // connecting with no request behind it; a restored connected one gets no didConnect.
+    private func managerQueue_handleRestoredPeripherals() {
+        dispatchPrecondition(condition: .onQueue(managerQueue))
+
+        let peripherals = restoredPeripherals
+        restoredPeripherals = []
+        for peripheral in peripherals {
+            log.default("Restoring peripheral from state: %{public}@", peripheral.identifier.uuidString)
+            let wasManaged = managedPeripherals[peripheral.identifier] != nil
+            handleDiscoveredPeripheral(peripheral)
+            if !wasManaged, peripheral.state == .connected, peripheral != activePeripheral,
+               managedPeripherals[peripheral.identifier] != nil {
+                centralManager(centralManager, didConnect: peripheral)
             }
         }
     }
