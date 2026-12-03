@@ -201,9 +201,14 @@ public final class G7Sensor: G7BluetoothManagerDelegate {
             }
         }
 
+        let identified = sensorID != nil
         peripheralManager.perform { (peripheral) in
             // Control first: the reading arrives there about half a second after the link comes up.
-            self.listenToControlBeforeAuthentication(peripheral)
+            // Not on a sensor we're only identifying: unbonded, it answers with insufficient
+            // authentication and iOS starts a pairing that fails and drops the link.
+            if identified {
+                self.listenToControlBeforeAuthentication(peripheral)
+            }
             // .default so this survives into a sysdiagnose: info and debug are
             // memory-only and are not written to the log archive, which makes the
             // auth handshake invisible in field diagnostics.
