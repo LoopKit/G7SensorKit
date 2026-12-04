@@ -239,6 +239,128 @@ final class G7DeviceHandoffTests: XCTestCase {
         XCTAssertEqual(manager.sensor.credentials.pairingCode, "9999")
     }
 
+    /// The watch's status note comes from this.
+    func testTheLinkIsUpFromConnectionToDisconnection() {
+        let manager = makeManager(state: G7CGMManagerState.adopted(from: phoneState.sharedState))
+        XCTAssertFalse(manager.isLinkUp)
+        manager.sensorDidConnect(manager.sensor, name: sensorID)
+        XCTAssertTrue(manager.isLinkUp)
+        manager.sensorDisconnected(manager.sensor, suspectedEndOfSession: false)
+        XCTAssertFalse(manager.isLinkUp)
+    }
+
+    /// A key is not enough to read the sensor: the sensor sends readings only to a display whose Bluetooth
+    /// bond it has confirmed. Until then the watch still has a need, and Start stays refused.
+    func testAKeyWithoutTheBondStillLeavesANeed() {
+        var adopted = G7CGMManagerState.adopted(from: phoneState.sharedState)
+        adopted.sharedKey = Data(repeating: 1, count: 16)
+        let manager = makeManager(state: adopted)
+        XCTAssertNil(manager.passedSensorNeed, "a watch that paired before this was recorded is taken as bonded")
+
+        manager.sensor(manager.sensor, bondIsConfirmed: false)
+        XCTAssertTrue(manager.state.bondPending)
+        XCTAssertEqual(manager.passedSensorNeed, .firstConnection)
+
+        manager.sensorDidConnect(manager.sensor, name: sensorID)
+        XCTAssertEqual(manager.passedSensorNeed, .checkingCode)
+        manager.sensorIsAwaitingPairingAcceptance(manager.sensor)
+        XCTAssertEqual(manager.passedSensorNeed, .pairingAcceptance, "the sensor keeps the link for the pairing request")
+
+        manager.sensorDisconnected(manager.sensor, suspectedEndOfSession: false)
+        XCTAssertEqual(manager.passedSensorNeed, .firstConnection, "unanswered: the next connection asks again")
+
+        manager.sensorDidConnect(manager.sensor, name: sensorID)
+        manager.sensorIsAwaitingPairingAcceptance(manager.sensor)
+        manager.sensor(manager.sensor, bondIsConfirmed: true)
+        XCTAssertFalse(manager.state.bondPending)
+        XCTAssertNil(manager.passedSensorNeed)
+    }
+
+    /// The sensor is forgotten in the watch's Bluetooth settings: the watch has no session with it until the next
+    /// connection says whether the bond is there, and a relaunch in between remembers that.
+    func testAForgottenSensorCannotBeReadUntilItConfirmsTheBond() {
+        var adopted = G7CGMManagerState.adopted(from: phoneState.sharedState)
+        adopted.sharedKey = Data(repeating: 1, count: 16)
+        let manager = makeManager(state: adopted)
+        XCTAssertTrue(manager.cgmManagerStatus.hasValidSensorSession)
+
+        manager.sensorBondMayBeGone(manager.sensor)
+        XCTAssertFalse(manager.cgmManagerStatus.hasValidSensorSession)
+        XCTAssertEqual(manager.passedSensorNeed, .firstConnection)
+        XCTAssertFalse(makeManager(state: G7CGMManagerState(rawValue: manager.rawState)).cgmManagerStatus.hasValidSensorSession)
+
+        manager.sensor(manager.sensor, bondIsConfirmed: true)
+        XCTAssertTrue(manager.cgmManagerStatus.hasValidSensorSession, "the bond was intact")
+    }
+
+    /// A watch that was bonded and lost its bond, with the app on screen: the handshake waits at the
+    /// system's pairing request and has not ended, yet the watch already asks for the request to be accepted.
+    func testALostBondAsksForThePairingRequestWhileTheHandshakeWaits() {
+        var adopted = G7CGMManagerState.adopted(from: phoneState.sharedState)
+        adopted.sharedKey = Data(repeating: 1, count: 16)
+        let manager = makeManager(state: adopted)
+        XCTAssertNil(manager.passedSensorNeed)
+
+        manager.sensorDidConnect(manager.sensor, name: sensorID)
+        manager.sensorIsAwaitingPairingAcceptance(manager.sensor)
+        XCTAssertTrue(manager.state.bondPending)
+        XCTAssertEqual(manager.passedSensorNeed, .pairingAcceptance)
+
+        manager.sensorDisconnected(manager.sensor, suspectedEndOfSession: false)
+        XCTAssertEqual(manager.passedSensorNeed, .firstConnection, "unanswered: the bond is still missing")
+    }
+
+    func testAPendingBondSurvivesARestore() {
+        var adopted = G7CGMManagerState.adopted(from: phoneState.sharedState)
+        adopted.sharedKey = Data(repeating: 1, count: 16)
+        adopted.bondPending = true
+        let restored = G7CGMManagerState(rawValue: adopted.rawValue)
+        XCTAssertTrue(restored.bondPending)
+        XCTAssertNil(G7CGMManagerState.adopted(from: phoneState.sharedState).rawValue["bondPending"], "not written when there is none")
+    }
+
+    /// The first pairing: the pairing request is asked for before the watch holds a key.
+    func testAFirstPairingAsksForThePairingRequestToo() {
+        let manager = makeManager(state: G7CGMManagerState.adopted(from: phoneState.sharedState))
+        XCTAssertEqual(manager.passedSensorNeed, .firstConnection)
+        manager.sensorDidConnect(manager.sensor, name: sensorID)
+        manager.sensorIsAwaitingPairingAcceptance(manager.sensor)
+        XCTAssertEqual(manager.passedSensorNeed, .pairingAcceptance)
+    }
+
+    func testComingOnScreenIsAnnouncedOnce() {
+        let presence = G7AppPresence(onScreen: false)
+        XCTAssertFalse(presence.isOnScreen)
+        let announced = expectation(forNotification: G7AppPresence.didComeOnScreen, object: presence)
+        presence.setOnScreen(true)
+        wait(for: [announced], timeout: 1)
+        XCTAssertTrue(presence.isOnScreen)
+
+        let again = expectation(forNotification: G7AppPresence.didComeOnScreen, object: presence)
+        again.isInverted = true
+        presence.setOnScreen(true)
+        wait(for: [again], timeout: 0.2)
+        presence.setOnScreen(false)
+        XCTAssertFalse(presence.isOnScreen)
+    }
+
+    /// The pairing request waits for the app only on a manager passed its sensor by another controller;
+    /// one set up here never holds it, on screen or not. Decided by the manager's role, not the platform.
+    func testOnlyAPassedManagerHoldsThePairingRequest() {
+        let away = G7AppPresence(onScreen: false)
+        let passed = G7CGMManagerState.adopted(from: phoneState.sharedState)
+        let passedSensor = G7Sensor(mode: passed.sessionMode, credentials: passed.sensorCredentials,
+                                    bluetoothManager: TestBluetoothManager(), appPresence: away)
+        XCTAssertTrue(passedSensor.holdsPairingRequest)
+        away.setOnScreen(true)
+        XCTAssertFalse(passedSensor.holdsPairingRequest, "on screen, the request goes out")
+
+        let hidden = G7AppPresence(onScreen: false)
+        let ownSensor = G7Sensor(mode: phoneState.sessionMode, credentials: phoneState.sensorCredentials,
+                                 bluetoothManager: TestBluetoothManager(), appPresence: hidden)
+        XCTAssertFalse(ownSensor.holdsPairingRequest, "a manager set up here pairs on its setup screen")
+    }
+
     func testAManagerSetUpHereKeepsItsOwnSensor() {
         let manager = makeManager(state: phoneState)
         var next = phoneState
