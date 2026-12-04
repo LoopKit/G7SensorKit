@@ -44,6 +44,7 @@ class G7UICoordinator: UINavigationController, CGMManagerOnboarding, CompletionN
 
     private let isInitialSetup: Bool
     private var screenStack = [G7Screen]()
+    private var pairingViewModel: G7PairingViewModel?
 
     /// Whether the pairing flow in progress is for a sensor not yet applied.
     private var isPairingNewSensor = true
@@ -76,10 +77,15 @@ class G7UICoordinator: UINavigationController, CGMManagerOnboarding, CompletionN
         setViewControllers([viewController(for: start)], animated: false)
     }
 
-    private func hostingController<Content: View>(_ content: Content, largeTitle: Bool = true, isModalInPresentation: Bool = true) -> UIViewController {
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        presentationController?.delegate = self
+    }
+
+    private func hostingController<Content: View>(_ content: Content, largeTitle: Bool = true) -> UIViewController {
         let hostingController = DismissibleHostingController(
             content: content.environment(\.appName, Bundle.main.bundleDisplayName),
-            isModalInPresentation: isModalInPresentation,
+            isModalInPresentation: false,
             colorPalette: colorPalette
         )
         hostingController.navigationItem.largeTitleDisplayMode = largeTitle ? .automatic : .never
@@ -200,6 +206,7 @@ class G7UICoordinator: UINavigationController, CGMManagerOnboarding, CompletionN
                     )
                 }
             )
+            pairingViewModel = viewModel
             let view = G7PairingView(viewModel: viewModel, didEditCode: { [weak self] in self?.popScreen() })
             return hostingController(view, largeTitle: false)
 
@@ -250,7 +257,7 @@ class G7UICoordinator: UINavigationController, CGMManagerOnboarding, CompletionN
                 pairCurrentSensor: { [weak self] in self?.beginPairingFlow(newSensor: false) },
                 viewModel: G7SettingsViewModel(cgmManager: cgmManager!, displayGlucosePreference: displayGlucosePreference)
             )
-            return hostingController(view, isModalInPresentation: false)
+            return hostingController(view)
         }
     }
 
@@ -351,5 +358,13 @@ class G7UICoordinator: UINavigationController, CGMManagerOnboarding, CompletionN
         if !isInitialSetup, shown == 1 {
             cgmManager?.sensor.resumeScanning()
         }
+    }
+}
+
+extension G7UICoordinator: UIAdaptivePresentationControllerDelegate {
+    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        pairingViewModel?.cancel()
+        cgmManager?.sensor.resumeScanning()
+        completionDelegate?.completionNotifyingDidComplete(self)
     }
 }
