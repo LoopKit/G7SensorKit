@@ -147,15 +147,7 @@ class G7BluetoothManager: NSObject {
 
     private let managerQueue = DispatchQueue(label: "com.loudnate.CGMBLEKit.bluetoothManagerQueue", qos: .unspecified)
 
-    /// The sensor advertises for other displays for ~20–24 s after closing a link; a connect into
-    /// that tail fails, and repeated failures make CoreBluetooth demand a very strong signal.
-    /// Whole seconds: CoreBluetooth rejects a fractional start delay as an invalid parameter.
-    static let reconnectStartDelay = 30
-
-    /// Isolated to `managerQueue`. Without a reading the sensor may serve another link right away, so reconnect without the delay.
-    var readingReceivedOnCurrentLink = false
-
-    /// Keeps the app running from link-up until the reconnect is lodged. Confined to `managerQueue`.
+    /// Keeps the app running from link-up until the rescan after it has run. Confined to `managerQueue`.
     private var releaseLinkHold: (() -> Void)?
 
     /// A scan finds an unidentified sensor whenever no other app holds it, so identify links from a
@@ -281,29 +273,8 @@ class G7BluetoothManager: NSObject {
         }
     }
 
-    /// Lodges the active peripheral's reconnect at once, so it stands even if the app is suspended,
-    /// with a start delay that lets the sensor's advertising tail pass first.
-    private func reconnectAfterAdvertisingTail(_ peripheral: CBPeripheral) {
-        dispatchPrecondition(condition: .onQueue(managerQueue))
-        log.default("Reconnecting with a %d s start delay", G7BluetoothManager.reconnectStartDelay)
-        handleDiscoveredPeripheral(peripheral, connectOptions: [CBConnectPeripheralOptionStartDelayKey: NSNumber(value: G7BluetoothManager.reconnectStartDelay)])
-    }
-
-    /// An active peripheral reconnects on its own; anything else rescans.
     private func resumeAfterLinkEnded(_ peripheral: CBPeripheral) {
         dispatchPrecondition(condition: .onQueue(managerQueue))
-        if peripheral == activePeripheral, centralManager.state == .poweredOn {
-            if readingReceivedOnCurrentLink {
-                readingReceivedOnCurrentLink = false
-                reconnectAfterAdvertisingTail(peripheral)
-            } else {
-                log.default("Reconnecting without a start delay: no reading on the last link")
-                handleDiscoveredPeripheral(peripheral)
-            }
-            releaseLinkHold?()
-            releaseLinkHold = nil
-            return
-        }
         log.default("Rescanning after a 2 s sleep")
         holdLink(reason: "G7 reconnect", upTo: 10)
         managerQueue.asyncAfter(deadline: .now() + 2) {
@@ -345,7 +316,7 @@ class G7BluetoothManager: NSObject {
         return isConnected
     }
 
-    private func handleDiscoveredPeripheral(_ peripheral: CBPeripheral, connectOptions: [String: Any]? = nil, peerConnected: Bool = false) {
+    private func handleDiscoveredPeripheral(_ peripheral: CBPeripheral, peerConnected: Bool = false) {
         dispatchPrecondition(condition: .onQueue(managerQueue))
 
         if let delegate = delegate {
@@ -364,7 +335,7 @@ class G7BluetoothManager: NSObject {
                     activePeripheralManager?.delegate = self
                 }
                 self.managedPeripherals[peripheral.identifier] = activePeripheralManager
-                self.centralManager.connect(peripheral, options: connectOptions)
+                self.centralManager.connect(peripheral)
 
             case .connect:
                 if !peerConnected, peripheral.state == .disconnected,
@@ -452,7 +423,6 @@ extension G7BluetoothManager: CBCentralManagerDelegate {
         log.default("%{public}@: %{public}@", #function, peripheral)
 
         if peripheral == activePeripheral {
-            readingReceivedOnCurrentLink = false
             holdLink(reason: "G7 link", upTo: 30)
         }
 
