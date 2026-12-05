@@ -343,6 +343,12 @@ class G7SettingsViewModel: ObservableObject {
         updateValues()
     }
 
+    /// Ends the current sensor's session early, moving it to sensor history.
+    func endCurrentSensor() {
+        cgmManager.endCurrentSensor()
+        updateValues()
+    }
+
     func scanForNewSensor() {
         cgmManager.scanForNewSensor()
     }
