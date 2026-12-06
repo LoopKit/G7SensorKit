@@ -866,7 +866,11 @@ public final class G7Sensor: G7BluetoothManagerDelegate {
         case .eavesdropping:
             peripheralManager.perform { (peripheral) in
                 // Control first: the reading arrives there about half a second after the link comes up.
-                self.listenToControlBeforeAuthentication(peripheral)
+                // Not on a sensor we're only identifying: unbonded, it answers with insufficient
+                // authentication and iOS starts a pairing that fails and drops the link.
+                if ours {
+                    self.listenToControlBeforeAuthentication(peripheral)
+                }
                 // .default so this survives into a sysdiagnose: info and debug are
                 // memory-only and are not written to the log archive, which makes the
                 // auth handshake invisible in field diagnostics.
@@ -981,7 +985,7 @@ public final class G7Sensor: G7BluetoothManagerDelegate {
             return .makeActive
         } else if credentials.sensorID == nil {
             logToDevice("Connecting to \(name) to identify it", type: .connection)
-            return .connect
+            return .identify
         }
 
         log.info("Not connecting to peripheral: %{public}@", name)
@@ -1052,7 +1056,6 @@ public final class G7Sensor: G7BluetoothManagerDelegate {
                     }
                 }
                 pendingAuth = false
-                manager.readingReceivedOnCurrentLink = true
                 handleGlucoseMessage(message: glucoseMessage, peripheralManager: peripheralManager)
             } else {
                 delegateQueue.async {
