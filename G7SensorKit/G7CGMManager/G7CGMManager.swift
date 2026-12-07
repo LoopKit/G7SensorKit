@@ -282,8 +282,8 @@ public class G7CGMManager: CGMManager {
         }
     }
 
-    /// DeviceConfigurationSharing: read the sensor another controller follows, directly.
-    public required convenience init?(adopting configuration: SharedDeviceConfiguration, localState: [String: Any]?) {
+    /// PluginConfigurationSharing: read the sensor another controller follows, directly.
+    public required convenience init?(adopting configuration: SharedPluginConfiguration, localState: [String: Any]?) {
         let state = G7CGMManagerState.adopted(from: configuration.state)
         self.init(adopted: state, sensor: G7Sensor(mode: .direct, credentials: state.sensorCredentials,
                                                    displayType: state.displayType))
@@ -1483,8 +1483,8 @@ extension G7GlucoseMessage: GlucoseDisplayable {
 }
 
 extension G7CGMManager: ShareableDeviceControl {
-    public func exportConfiguration() -> SharedDeviceConfiguration {
-        SharedDeviceConfiguration(managerIdentifier: pluginIdentifier, asOf: Date(), state: state.sharedState)
+    public func exportConfiguration() -> SharedPluginConfiguration {
+        SharedPluginConfiguration(managerIdentifier: pluginIdentifier, asOf: Date(), state: state.sharedState)
     }
 
     /// The user's Read on Apple Watch setting.
@@ -1493,7 +1493,7 @@ extension G7CGMManager: ShareableDeviceControl {
     /// The controller that passed this manager its configuration moved to a different sensor or code:
     /// take it on here, as a pairing does on the phone, keeping the session and its central.
     /// A manager the user set up on this device keeps its own sensor.
-    public func adoptConfiguration(_ configuration: SharedDeviceConfiguration) {
+    public func adoptConfiguration(_ configuration: SharedPluginConfiguration) {
         guard state.configuredByAnotherController else { return }
         cancelSuspectedSessionEndScan()
         let newState = mutateState { state in
