@@ -277,6 +277,39 @@ public final class G7Sensor: G7BluetoothManagerDelegate {
         )
     }
 
+    /// Whether data on the link to `identifier` is this session's to read. Once paired directly a
+    /// session follows one peripheral, by identifier, the rule `shouldConnectPeripheral` applies;
+    /// data from another link is the sensor the session just switched away from, still closing.
+    /// Without a known identifier, and for a sensor another controller passed in (it adopts the
+    /// peripheral it finds), any link the session has open is its own.
+    static func follows(identifier: UUID, mode: G7SessionMode, credentials: G7SensorCredentials) -> Bool {
+        guard mode == .direct, !credentials.configuredByAnotherController,
+              let followed = credentials.peripheralIdentifier
+        else {
+            return true
+        }
+        return identifier == followed
+    }
+
+    private func follows(_ peripheralManager: G7PeripheralManager) -> Bool {
+        G7Sensor.follows(identifier: peripheralManager.peripheral.identifier, mode: mode, credentials: lockedCredentials.value)
+    }
+
+    /// Hands a reading to the delegate, on its queue. The session can move to another sensor
+    /// between a reading's arrival and its turn on the queue (a next sensor taking over, its own
+    /// reading queued just ahead): a reading from `sensorID` is then the previous sensor's, and
+    /// recording it as the new one's would date it from the wrong activation or end the new
+    /// session.
+    func deliverReading(_ message: G7GlucoseMessage, readFrom sensorID: String) {
+        delegateQueue.async {
+            guard self.lockedCredentials.value.sensorID == sensorID else {
+                self.delegate?.sensor(self, log: "Dropped a reading from \(sensorID), which this session no longer follows", type: .receive)
+                return
+            }
+            self.delegate?.sensor(self, didRead: message)
+        }
+    }
+
     /// ", advertised -78 dBm", or nothing when CoreBluetooth had no reading
     /// (127) — a reconnect to a known peripheral has no advertisement.
     static func describeRSSI(_ rssi: NSNumber, label: String) -> String {
@@ -527,11 +560,9 @@ public final class G7Sensor: G7BluetoothManagerDelegate {
                     }
                 }
             }
-        } else if credentials.sensorID != nil {
+        } else if let sensorID = credentials.sensorID {
             latestReadingDate = activationDate?.addingTimeInterval(TimeInterval(message.messageTimestamp))
-            delegateQueue.async {
-                self.delegate?.sensor(self, didRead: message)
-            }
+            deliverReading(message, readFrom: sensorID)
         } else {
             self.log.error("Dropping unhandled glucose message: %{public}@", String(describing: message))
         }
@@ -896,6 +927,10 @@ public final class G7Sensor: G7BluetoothManagerDelegate {
     func bluetoothManager(_ manager: G7BluetoothManager, peripheralManager: G7PeripheralManager, didReceiveControlResponse response: Data) {
 
         guard response.count > 0 else { return }
+        guard follows(peripheralManager) else {
+            logToDevice("Ignored a control response from \(peripheralManager.peripheral.name ?? "a sensor") this session no longer follows", type: .receive)
+            return
+        }
         controlResponseOnCurrentLink = true
 
         log.default("Received control response: %{public}@", response.hexadecimalString)
@@ -987,10 +1022,25 @@ public final class G7Sensor: G7BluetoothManagerDelegate {
                     latestReadingDate = newestDate
                 }
             }
+            // Records are relative to the activation of the sensor they came from: if the session
+            // has moved to another sensor by the time they are delivered, they are not its own.
+            let sensorID = lockedCredentials.value.sensorID
             delegateQueue.async {
+                if let sensorID, self.lockedCredentials.value.sensorID != sensorID {
+                    self.delegate?.sensor(self, log: "Dropped \(backfill.count) backfill records from \(sensorID), which this session no longer follows", type: .receive)
+                    return
+                }
                 self.delegate?.sensor(self, didReadBackfill: backfill)
             }
         }
+    }
+
+    func bluetoothManager(_ manager: G7BluetoothManager, peripheralManager: G7PeripheralManager, didReceiveBackfillResponse response: Data) {
+        guard follows(peripheralManager) else {
+            logToDevice("Ignored backfill from \(peripheralManager.peripheral.name ?? "a sensor") this session no longer follows", type: .receive)
+            return
+        }
+        bluetoothManager(manager, didReceiveBackfillResponse: response)
     }
 
     func bluetoothManager(_ manager: G7BluetoothManager, didReceiveBackfillResponse response: Data) {

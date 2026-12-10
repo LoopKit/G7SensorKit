@@ -36,6 +36,16 @@ final class G7CGMManagerTests: XCTestCase {
         return G7GlucoseMessage(data: Data(hexadecimalString: "4e00c35501002601000106008a00060187000f")!)!
     }
 
+    /// The same sample with algorithm state 26, session ended.
+    private var sessionEndedGlucoseMessage: G7GlucoseMessage {
+        return G7GlucoseMessage(data: Data(hexadecimalString: "4e00c35501002601000106008a001a0187000f")!)!
+    }
+
+    /// Lets the work queued on the sensors' delegate queue run.
+    private func drainSensorQueue(_ manager: G7CGMManager) {
+        manager.sensor.delegateQueue.sync {}
+    }
+
     /// A grace period in flight when the app is terminated must be re-established
     /// on restore: the deferred scan is an in-memory work item and does not survive.
     /// Restore runs during init, so this goes through the internal init to pick up
@@ -258,16 +268,79 @@ final class G7CGMManagerTests: XCTestCase {
         manager.applyPairingResult(pairingCode: "1234", peripheralIdentifier: UUID(), sharedKey: nil, sensorName: "DXCM42")
 
         manager.discardNextSensor()
+        drainSensorQueue(manager)
         XCTAssertNil(manager.state.nextSensor)
         XCTAssertNil(manager.standbySensor)
         XCTAssertEqual(Self.sensorID, manager.state.sensorID)
 
         manager.applyPairingResult(pairingCode: "5678", peripheralIdentifier: UUID(), sharedKey: nil, sensorName: "DXCM43")
         manager.stopCurrentSensor()
+        drainSensorQueue(manager)
         XCTAssertNil(manager.state.nextSensor)
         XCTAssertEqual("5678", manager.state.pairingCode)
         XCTAssertEqual(.stopped, manager.state.previousSensor?.endReason)
         XCTAssertEqual(Self.sensorID, manager.state.previousSensor?.sensorID)
+    }
+
+    /// Both sensors can speak at once, leaving the old sensor's reading queued just behind the next
+    /// sensor's first reliable one, so it is handled after the switch. It is still the old sensor's:
+    /// it must neither be recorded as the new one's nor, saying the session ended, end the new
+    /// sensor's session.
+    func testReadingQueuedFromThePreviousSensorIsDroppedAfterTheSwitch() throws {
+        let manager = makeManager(gracePeriod: 60)
+        manager.makeStandbyBluetoothManager = { TestBluetoothManager() }
+        manager.applyPairingResult(pairingCode: "1234", peripheralIdentifier: UUID(), sharedKey: Data([1, 2]), sensorName: "DXCM42")
+        let standby = try XCTUnwrap(manager.standbySensor)
+        standby.activationDate = Date(timeIntervalSinceNow: -3600)
+
+        manager.sensor.delegateQueue.sync {
+            manager.sensor.deliverReading(sessionEndedGlucoseMessage, readFrom: Self.sensorID)
+            manager.standby(standby, didRead: okGlucoseMessage)
+        }
+        drainSensorQueue(manager)
+
+        XCTAssertEqual("DXCM42", manager.state.sensorID)
+        XCTAssertEqual(okGlucoseMessage, manager.state.latestReading)
+        XCTAssertEqual(Self.sensorID, manager.state.previousSensor?.sensorID)
+        XCTAssertEqual(.replaced, manager.state.previousSensor?.endReason)
+    }
+
+    /// Discard tapped just as the next sensor's first reliable reading switches to it: the switch
+    /// has already happened when the discard runs, so there is no next sensor left to drop.
+    func testDiscardRacingTheSwitchKeepsTheNewSensor() throws {
+        let manager = makeManager(gracePeriod: 60)
+        manager.makeStandbyBluetoothManager = { TestBluetoothManager() }
+        manager.applyPairingResult(pairingCode: "1234", peripheralIdentifier: UUID(), sharedKey: Data([1, 2]), sensorName: "DXCM42")
+        let standby = try XCTUnwrap(manager.standbySensor)
+        standby.activationDate = Date(timeIntervalSinceNow: -3600)
+
+        manager.sensor.delegateQueue.sync {
+            manager.discardNextSensor()
+            manager.standby(standby, didRead: okGlucoseMessage)
+        }
+        drainSensorQueue(manager)
+
+        XCTAssertEqual("DXCM42", manager.state.sensorID)
+        XCTAssertNil(manager.state.nextSensor)
+        XCTAssertNil(manager.standbySensor)
+        XCTAssertEqual(Self.sensorID, manager.state.previousSensor?.sensorID)
+    }
+
+    /// Once paired directly a session reads only the peripheral it paired with: data from any other
+    /// link is the sensor it just switched away from.
+    func testDirectSessionFollowsOnlyItsPeripheral() {
+        let followed = UUID()
+        let paired = G7SensorCredentials(sensorID: "DXCM42", pairingCode: "1234", sharedKey: nil, peripheralIdentifier: followed)
+        XCTAssertTrue(G7Sensor.follows(identifier: followed, mode: .direct, credentials: paired))
+        XCTAssertFalse(G7Sensor.follows(identifier: UUID(), mode: .direct, credentials: paired), "another peripheral is not followed")
+        XCTAssertTrue(G7Sensor.follows(identifier: UUID(), mode: .eavesdropping, credentials: paired), "eavesdropping follows by name")
+
+        let unknown = G7SensorCredentials(sensorID: "DXCM42", pairingCode: "1234", sharedKey: nil, peripheralIdentifier: nil)
+        XCTAssertTrue(G7Sensor.follows(identifier: UUID(), mode: .direct, credentials: unknown), "no identifier yet: any open link is the session's")
+
+        var passedIn = paired
+        passedIn.configuredByAnotherController = true
+        XCTAssertTrue(G7Sensor.follows(identifier: UUID(), mode: .direct, credentials: passedIn), "a passed-in sensor adopts the peripheral it finds")
     }
 
     // MARK: - Resuming

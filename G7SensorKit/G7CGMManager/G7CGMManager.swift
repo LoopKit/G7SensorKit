@@ -550,19 +550,30 @@ public class G7CGMManager: CGMManager {
 
     /// The user stops the current sensor: a next sensor takes over at once, warmed up or not;
     /// without one the session waits for a new sensor.
+    ///
+    /// Runs on the sensors' delegate queue, where readings from both sensors are handled, so it
+    /// cannot interleave with a switch the next sensor's reading is making at the same moment.
     public func stopCurrentSensor() {
-        guard state.sensorID != nil else { return }
-        logDeviceCommunication("Current sensor \(state.sensorID!) stopped by the user.", type: .connection)
-        forgetSensor(reason: .stopped)
+        sensor.delegateQueue.async {
+            guard let sensorID = self.state.sensorID else { return }
+            self.logDeviceCommunication("Current sensor \(sensorID) stopped by the user.", type: .connection)
+            self.forgetSensor(reason: .stopped)
+        }
     }
 
     /// The user drops the next sensor; the current one carries on.
+    ///
+    /// On the delegate queue for the same reason as `stopCurrentSensor`: a discard landing between
+    /// a standby reading's check and its write would otherwise bring the next sensor back, or
+    /// leave the switch it started with no next sensor to move to.
     public func discardNextSensor() {
-        guard let next = state.nextSensor else { return }
-        logDeviceCommunication("Next sensor \(next.sensorID) discarded by the user.", type: .connection)
-        stopStandby()
-        mutateState { $0.nextSensor = nil }
-        retractNextSensorFailedAlert()
+        sensor.delegateQueue.async {
+            guard let next = self.state.nextSensor else { return }
+            self.logDeviceCommunication("Next sensor \(next.sensorID) discarded by the user.", type: .connection)
+            self.stopStandby()
+            self.mutateState { $0.nextSensor = nil }
+            self.retractNextSensorFailedAlert()
+        }
     }
 
     private var nextSensorFailedAlertIdentifier: Alert.Identifier {

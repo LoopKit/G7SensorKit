@@ -83,6 +83,9 @@ protocol G7BluetoothManagerDelegate: AnyObject {
     ///   - response: The data received on the backfill characteristic
     func bluetoothManager(_ manager: G7BluetoothManager, didReceiveBackfillResponse response: Data)
 
+    /// A backfill frame, with the link it came on.
+    func bluetoothManager(_ manager: G7BluetoothManager, peripheralManager: G7PeripheralManager, didReceiveBackfillResponse response: Data)
+
     /// Informs the delegate that the bluetooth manager received new data in the authentication characteristic
     ///
     /// - Parameters:
@@ -127,6 +130,9 @@ extension G7BluetoothManagerDelegate {
     func bluetoothManager(_ manager: G7BluetoothManager, didAdoptPeripheral identifier: UUID?) {}
     func bluetoothManagerStatusDidChange(_ manager: G7BluetoothManager) {}
     func bluetoothManagerEarlySubscriptions(_ manager: G7BluetoothManager) -> [CGMServiceCharacteristicUUID] { [] }
+    func bluetoothManager(_ manager: G7BluetoothManager, peripheralManager: G7PeripheralManager, didReceiveBackfillResponse response: Data) {
+        bluetoothManager(manager, didReceiveBackfillResponse: response)
+    }
 }
 
 /// performExpiringActivity, once-only: `onEnd` runs when `wait` elapses, when the system ends the
@@ -860,7 +866,7 @@ extension G7BluetoothManager: G7PeripheralManagerDelegate {
         case .control?:
             self.delegate?.bluetoothManager(self, peripheralManager: manager, didReceiveControlResponse: value)
         case .backfill?:
-            self.delegate?.bluetoothManager(self, didReceiveBackfillResponse: value)
+            self.delegate?.bluetoothManager(self, peripheralManager: manager, didReceiveBackfillResponse: value)
         case .authentication?:
             self.delegate?.bluetoothManager(self, peripheralManager: manager, didReceiveAuthenticationResponse: value)
         }
