@@ -23,6 +23,7 @@ final class G7PairingViewModel: ObservableObject {
     private let excludedPeripheral: UUID?
 
     private let service: G7PairingService
+    private var isActive = false
     private let onSuccess: (_ peripheralIdentifier: UUID, _ sharedKey: Data, _ deviceName: String?, _ authenticity: G7SensorAuthenticity, _ handoff: G7PairingHandoff?) -> Void
     private let onLog: ((String) -> Void)?
 
@@ -52,7 +53,7 @@ final class G7PairingViewModel: ObservableObject {
             self?.bluetoothState = state
         }
         service.onStateChange = { [weak self] state in
-            guard let self = self else { return }
+            guard let self = self, self.isActive else { return }
             self.state = state
             if case .succeeded(let peripheralIdentifier, let sharedKey, let deviceName, let authenticity) = state {
                 self.onSuccess(peripheralIdentifier, sharedKey, deviceName, authenticity, self.service.handOff())
@@ -61,6 +62,7 @@ final class G7PairingViewModel: ObservableObject {
     }
 
     func start() {
+        isActive = true
         service.start(pairingCode: pairingCode, serial: serial, excludingPeripheral: excludedPeripheral)
     }
 
@@ -69,6 +71,7 @@ final class G7PairingViewModel: ObservableObject {
     }
 
     func cancel() {
+        isActive = false
         service.cancel()
     }
 
