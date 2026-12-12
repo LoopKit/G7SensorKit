@@ -1,6 +1,9 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Connecting to the new sensor. Your watch will ask you to pair it within about 5 minutes. Tap Pair when it does." : {
+      "comment" : "Watch note while the watch has a code and has not yet paired with the G7"
+    },
     "Dexcom G7" : {
       "comment" : "CGM display title",
       "localizations" : {
@@ -304,6 +307,12 @@
           }
         }
       }
+    },
+    "Pairing code didn't match. Check the 4-digit code in the G7 settings in %1$@ on your phone." : {
+      "comment" : "Watch note when the G7 refused the pairing code (1: app name)"
+    },
+    "Pairing code needed. Enter the 4-digit code in the G7 settings in %1$@ on your phone." : {
+      "comment" : "Watch note when the watch has no pairing code for the G7 (1: app name)"
     },
     "Sensor expired" : {
       "comment" : "The description of sensor algorithm state when sensor is expired.",
@@ -1216,6 +1225,15 @@
           }
         }
       }
+    },
+    "Sensor ready to pair" : {
+      "comment" : "Watch alert title: a new G7 is waiting for its Bluetooth pairing request to be accepted on the watch"
+    },
+    "Sensor ready to pair. Tap Pair when your watch asks." : {
+      "comment" : "Watch note while the G7 waits for its Bluetooth pairing request to be accepted on the watch"
+    },
+    "Tap to open %1$@, then tap Pair." : {
+      "comment" : "Watch alert body: how to accept a new G7's Bluetooth pairing request (1: app name)"
     }
   },
   "version" : "1.0"

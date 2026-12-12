@@ -33,6 +33,14 @@ enum G7LifecycleAlert: String, CaseIterable {
     /// A pairing ran but its Bluetooth bond never finished (the system's pairing request could not show with
     /// the app in the background), so the sensor refused the key afterwards.
     case pairingUnfinished
+    /// On a watch: the sensor accepted the code and waits for the system's Bluetooth pairing request, which
+    /// shows only with the app on screen. Withdrawn once paired, or when the sensor closes the link.
+    case pairingRequest
+
+    /// The app's name, as LoopKit's `PumpManagerError` finds it.
+    static var appName: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Loop"
+    }
 
     /// How long before nominal expiry each warning fires.
     static let expiringSoonLeadTime = TimeInterval(hours: 24)
@@ -53,7 +61,7 @@ enum G7LifecycleAlert: String, CaseIterable {
         switch self {
         case .sensorExpiringSoon:
             return .active
-        case .sensorExpiringImminently, .sensorExpired, .sessionEnded, .signalLoss, .connectionRefused, .pairingUnfinished:
+        case .sensorExpiringImminently, .sensorExpired, .sessionEnded, .signalLoss, .connectionRefused, .pairingUnfinished, .pairingRequest:
             return .timeSensitive
         case .sensorFailed:
             return .critical
@@ -78,6 +86,8 @@ enum G7LifecycleAlert: String, CaseIterable {
             return LocalizedString("Sensor Connection Refused", comment: "Alert title when the sensor refuses authentication")
         case .pairingUnfinished:
             return LocalizedString("Sensor Pairing Not Finished", comment: "Alert title when a G7 pairing's Bluetooth bond did not complete")
+        case .pairingRequest:
+            return LocalizedString("Sensor ready to pair", comment: "Watch alert title: a new G7 is waiting for its Bluetooth pairing request to be accepted on the watch")
         }
     }
 
@@ -99,6 +109,8 @@ enum G7LifecycleAlert: String, CaseIterable {
             return LocalizedString("The sensor refused to connect. It may be in use by another phone or app. Open the CGM settings for details.", comment: "Alert body when the sensor refuses authentication")
         case .pairingUnfinished:
             return LocalizedString("The pairing code was right, but pairing could not finish with the app in the background. Open the app and keep it open until a glucose reading shows, and accept the Bluetooth pairing request if one appears.", comment: "Alert body when a G7 pairing's Bluetooth bond did not complete")
+        case .pairingRequest:
+            return String(format: LocalizedString("Tap to open %1$@, then tap Pair.", comment: "Watch alert body: how to accept a new G7's Bluetooth pairing request (1: app name)"), Self.appName)
         }
     }
 

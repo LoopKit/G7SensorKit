@@ -150,8 +150,11 @@ final class G7WatchAcquisition: G7AcquisitionArm {
             lodged = false; lodgedAt = nil
             return true
         }
+        // Our own cancels clear `lodged` first, so a request still standing was cancelled by the system.
+        let cancelledBySystem = lodged && linkUpAt == nil && error == nil
         let sinceLinkUp = linkUpAt.map { Date().timeIntervalSince($0) } ?? 0
         linkUpAt = nil; lodged = false; lodgedAt = nil
+        if cancelledBySystem { manager.delegate?.bluetoothManagerWaitingConnectionWasCancelled(manager) }
         guard !bootstrapPass else { return false }
         let code = (error as NSError?).map { " [\($0.domain)#\($0.code)] \($0.localizedDescription)" } ?? ""
         relodge(peripheral, sinceLinkUp: sinceLinkUp, why: String(format: "sensor closed %.1f s after link-up%@", sinceLinkUp, code))
@@ -372,12 +375,21 @@ final class G7WatchAcquisition: G7AcquisitionArm {
 /// on the phone and reaches the watch in the manager's exported configuration (`sharedState`).
 public enum G7WatchDirectRead {
     /// Glance note while the watch scans for a sensor it has never connected to.
-    public static func searchingNote(_ searching: Bool) -> String? {
+    static func searchingNote(_ searching: Bool) -> String? {
         searching ? LocalizedString("Looking for your sensor. Keep the app open; this takes about 5 minutes. If your watch asks to pair with the sensor, accept.", comment: "Watch note while it searches for a G7 it has never connected to") : nil
     }
 
-    /// Glance note while a code is missing.
-    public static func needsCodeNote(for sensor: String?) -> String? {
-        sensor.map { String(format: LocalizedString("Sensor code needed for %1$@. Enter it in the Dexcom G7 settings on your phone; it is shown in the Dexcom app.", comment: "Watch note when the watch has no pairing code for the G7 (1: sensor name)"), $0) }
+    /// What the watch still needs before it can read the sensor, in words.
+    static func note(for need: G7PassedSensorNeed) -> String {
+        switch need {
+        case .pairingCode:
+            return String(format: LocalizedString("Pairing code needed. Enter the 4-digit code in the G7 settings in %1$@ on your phone.", comment: "Watch note when the watch has no pairing code for the G7 (1: app name)"), G7LifecycleAlert.appName)
+        case .pairingCodeRejected:
+            return String(format: LocalizedString("Pairing code didn't match. Check the 4-digit code in the G7 settings in %1$@ on your phone.", comment: "Watch note when the G7 refused the pairing code (1: app name)"), G7LifecycleAlert.appName)
+        case .firstConnection, .checkingCode:
+            return LocalizedString("Connecting to the new sensor. Your watch will ask you to pair it within about 5 minutes. Tap Pair when it does.", comment: "Watch note while the watch has a code and has not yet paired with the G7")
+        case .pairingAcceptance:
+            return LocalizedString("Sensor ready to pair. Tap Pair when your watch asks.", comment: "Watch note while the G7 waits for its Bluetooth pairing request to be accepted on the watch")
+        }
     }
 }
