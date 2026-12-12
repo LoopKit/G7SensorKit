@@ -436,6 +436,21 @@ public class G7CGMManager: CGMManager {
         }
     }
 
+    /// Ends the current sensor's session early and archives it as `previousSensor`.
+    /// Direct mode only; a no-op when there is no sensor to end.
+    public func endCurrentSensor() {
+        guard state.sessionMode == .direct, state.sensorID != nil else { return }
+        cancelSuspectedSessionEndScan()
+        logDeviceCommunication("Ending the current sensor's session before a replacement was paired.", type: .connection)
+        retractAllLifecycleAlerts()
+        recordSensorEndIfNeeded()
+        archiveCurrentSensor(reason: .userEnded)
+        let newState = mutateState { $0.forgetCurrentSensor() }
+        sensor.stopScanning()
+        sensor.reconfigure(mode: newState.sessionMode, credentials: newState.sensorCredentials)
+        sensor.latestReadingDate = nil
+    }
+
     /// Goes back to reading through the Dexcom app's session with the same
     /// sensor. The stored key is dropped, so the Dexcom app's pairing takes
     /// the phone's slot; the pairing code is kept for switching back. Loop
