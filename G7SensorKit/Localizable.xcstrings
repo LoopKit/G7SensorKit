@@ -305,6 +305,9 @@
         }
       }
     },
+    "Next Sensor %1$@ Failed" : {
+      "comment" : "Alert title when the sensor paired to take over failed (1: sensor name)"
+    },
     "Sensor expired" : {
       "comment" : "The description of sensor algorithm state when sensor is expired.",
       "localizations" : {
@@ -1216,6 +1219,9 @@
           }
         }
       }
+    },
+    "The current sensor stays in use. Discard the failed sensor in the Dexcom G7 settings and pair a new one." : {
+      "comment" : "Alert body when the sensor paired to take over failed"
     }
   },
   "version" : "1.0"
