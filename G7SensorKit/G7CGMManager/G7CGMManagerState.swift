@@ -128,7 +128,7 @@ public struct G7CGMManagerState: RawRepresentable, Equatable {
     /// would leave the manager tracking a sensor that will never advertise again.
     public var suspectedSessionEndAt: Date?
 
-    /// Built from another controller's export (DeviceConfigurationSharing): the sensor and its code
+    /// Built from another controller's export (PluginConfigurationSharing): the sensor and its code
     /// were passed in, so setup, pairing and the sensor's lifecycle belong to that controller.
     var configuredByAnotherController: Bool = false
 
