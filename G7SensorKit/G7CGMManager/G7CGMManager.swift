@@ -198,11 +198,16 @@ public class G7CGMManager: CGMManager {
 
     public var lifecycleState: G7SensorLifecycleState {
         if state.sensorID == nil {
+            // A failed sensor is let go so its replacement can be found, but the
+            // failure stays the status until a new sensor is adopted or paired.
+            let failedSensorNotReplaced = state.sensorFailedAlertIssuedFor != nil
             guard state.sessionMode == .direct else {
-                return .searching
+                return failedSensorNotReplaced ? .failed : .searching
             }
-            let canAuthenticate = state.sharedKey != nil || state.pairingCode != nil
-            return canAuthenticate ? .connecting : .unpaired
+            if state.sharedKey != nil || state.pairingCode != nil {
+                return .connecting
+            }
+            return failedSensorNotReplaced ? .failed : .unpaired
         }
         if let sensorEndsAt = sensorEndsAt, sensorEndsAt.timeIntervalSinceNow < 0 {
             return .expired
