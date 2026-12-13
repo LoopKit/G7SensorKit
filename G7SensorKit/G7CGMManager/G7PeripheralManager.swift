@@ -54,6 +54,11 @@ class G7PeripheralManager: NSObject {
     /// The dispatch queue used to serialize operations on the peripheral
     let queue = DispatchQueue(label: "com.loopkit.PeripheralManager.queue", qos: .unspecified)
 
+    let queueActivity = QueueActivity("G7 peripheral queue", slowAfter: 15)
+
+    /// The central's queue, where the CBPeripheralDelegate callbacks run. Confined to that queue.
+    var managerActivity: QueueActivity?
+
     /// The condition used to signal command completion
     private let commandLock = NSCondition()
 
@@ -163,8 +168,9 @@ protocol G7PeripheralManagerDelegate: AnyObject {
 
 // MARK: - Operation sequence management
 extension G7PeripheralManager {
-    func configureAndRun(_ block: @escaping (_ manager: G7PeripheralManager) -> Void) -> (() -> Void) {
+    func configureAndRun(_ label: String, _ block: @escaping (_ manager: G7PeripheralManager) -> Void) -> (() -> Void) {
         return {
+            let done = self.queueActivity.begin(label); defer { done() }
             let undiscovered = self.hasUndiscoveredCharacteristics
             if !self.needsConfiguration && undiscovered {
                 self.log.error("Configured peripheral has undiscovered characteristics. Reconfiguring…")
@@ -302,8 +308,8 @@ extension G7PeripheralManager {
         }
     }
 
-    func perform(_ block: @escaping (_ manager: G7PeripheralManager) -> Void) {
-        queue.async(execute: configureAndRun(block))
+    func perform(_ label: String = #function, _ block: @escaping (_ manager: G7PeripheralManager) -> Void) {
+        queue.async(execute: configureAndRun(label, block))
     }
 
     private func assertConfiguration() {
@@ -497,11 +503,17 @@ extension G7PeripheralManager {
 // MARK: - Delegate methods executed on the central's queue
 extension G7PeripheralManager: CBPeripheralDelegate {
 
+    private func beginManagerBlock(_ label: String) -> () -> Void {
+        managerActivity?.begin(label) ?? {}
+    }
+
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        let done = beginManagerBlock("didDiscoverServices"); defer { done() }
         discoveryReplied("services", error: error)
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        let done = beginManagerBlock("didDiscoverCharacteristics"); defer { done() }
         discoveryReplied("characteristics \(service.uuid.uuidString)", error: error)
     }
 
@@ -533,6 +545,7 @@ extension G7PeripheralManager: CBPeripheralDelegate {
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
+        let done = beginManagerBlock("didUpdateNotificationState"); defer { done() }
         reportGattError(error, during: "notification-state update", on: characteristic)
         commandLock.lock()
         earlyInFlight.remove("notify \(characteristic.uuid.uuidString)")
@@ -558,6 +571,7 @@ extension G7PeripheralManager: CBPeripheralDelegate {
     }
 
     func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
+        let done = beginManagerBlock("didWriteValue"); defer { done() }
         commandLock.lock()
 
         if let index = commandConditions.firstIndex(where: { (condition) -> Bool in
@@ -579,6 +593,7 @@ extension G7PeripheralManager: CBPeripheralDelegate {
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
+        let done = beginManagerBlock("didUpdateValue"); defer { done() }
         reportGattError(error, during: "value update", on: characteristic)
         commandLock.lock()
 
@@ -628,6 +643,7 @@ extension G7PeripheralManager: CBPeripheralDelegate {
     }
 
     func peripheral(_ peripheral: CBPeripheral, didReadRSSI RSSI: NSNumber, error: Error?) {
+        let done = beginManagerBlock("didReadRSSI"); defer { done() }
         delegate?.peripheralManager(self, didReadRSSI: RSSI, error: error)
     }
 
