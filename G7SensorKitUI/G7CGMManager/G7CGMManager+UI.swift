@@ -99,12 +99,6 @@ extension G7CGMManager: @retroactive CGMManagerUI {
         }
 
         if lifecycleState == .failed {
-            if state.sessionMode == .direct {
-                return G7DeviceStatusHighlight(
-                    localizedMessage: LocalizedString("Pair New\nSensor", comment: "G7 Status highlight text when an expired direct-mode sensor needs replacing"),
-                    imageName: "plus.circle",
-                    state: .critical)
-            }
             return G7DeviceStatusHighlight(
                 localizedMessage: LocalizedString("Sensor\nFailed", comment: "G7 Status highlight text for sensor failed"),
                 imageName: "exclamationmark.circle.fill",
