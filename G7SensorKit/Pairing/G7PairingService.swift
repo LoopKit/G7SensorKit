@@ -101,6 +101,7 @@ public final class G7PairingService {
     /// never the one being replaced, and trying it costs a handshake that
     /// ends in a rejection.
     private var excludedPeripheralIdentifier: UUID?
+    private var reportedSkips = Set<UUID>()
 
     /// The session's central, when re-pairing; nil during first-time setup,
     /// where the run creates the central the new session will adopt.
@@ -285,6 +286,7 @@ public final class G7PairingService {
         planner = G7PairingPlanner()
         expectedSerial = nil
         excludedPeripheralIdentifier = nil
+        reportedSkips = []
         setState(.idle)
     }
 
@@ -525,6 +527,14 @@ public final class G7PairingService {
         log.default("%{public}@", message)
         onLog?(message)
     }
+
+    /// Once per sensor per run, so a skipped sensor's adverts do not flood the log.
+    private func reportSkip(_ id: UUID, _ message: String) {
+        onMain { [weak self] in
+            guard let self = self, self.isRunActive, self.reportedSkips.insert(id).inserted else { return }
+            self.report(message)
+        }
+    }
 }
 
 extension G7PairingService: G7BluetoothManagerDelegate {
@@ -540,11 +550,12 @@ extension G7PairingService: G7BluetoothManagerDelegate {
         }
 
         if peripheral.identifier == excludedPeripheralIdentifier {
+            reportSkip(peripheral.identifier, "Skipping \(advertisement.name): the sensor this session already holds")
             return .ignore
         }
 
         if let serial = expectedSerial, !advertisement.couldHaveSerial(serial) {
-            log.debug("Skipping %{public}@: not the scanned sensor", advertisement.name)
+            reportSkip(peripheral.identifier, "Skipping \(advertisement.name): not the scanned sensor")
             return .ignore
         }
 
