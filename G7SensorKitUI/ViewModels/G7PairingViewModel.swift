@@ -40,9 +40,12 @@ final class G7PairingViewModel: ObservableObject {
         // trying it with the new code just earns a rejection. The same code
         // entered again means the same sensor, though: re-pairing it, so it
         // is the one to look for, by serial when the session has learned it.
+        // An eavesdropping session has no code to compare, and its sensor is
+        // usually the one being paired directly, so it is not excluded.
         let isCurrentSensor = cgmManager?.state.pairingCode == pairingCode
+        let isEavesdropping = cgmManager?.state.sessionMode == .eavesdropping
         self.serial = serial ?? (isCurrentSensor ? cgmManager?.state.transmitterVersion?.serialNumberString : nil)
-        self.excludedPeripheral = isCurrentSensor ? nil : cgmManager?.state.peripheralIdentifier
+        self.excludedPeripheral = isCurrentSensor || isEavesdropping ? nil : cgmManager?.state.peripheralIdentifier
         self.onLog = onLog
         self.onSuccess = onSuccess
         service = G7PairingService(cgmManager: cgmManager)
