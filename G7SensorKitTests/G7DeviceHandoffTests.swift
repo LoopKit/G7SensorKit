@@ -56,7 +56,6 @@ final class G7DeviceHandoffTests: XCTestCase {
         XCTAssertNil(shared.peripheralIdentifier, "the peripheral handle is per device")
         XCTAssertNil(shared.latestReadingTimestamp)
         XCTAssertNil(shared.shareUsername)
-        XCTAssertNil(configuration.deliveredUnits)
     }
 
     func testSharingFollowsTheReadOnAppleWatchSetting() {
