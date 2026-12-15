@@ -433,11 +433,23 @@
     "%1$@ connects to your G7, ONE+ or Stelo sensor directly. Pair it with the 4-digit code printed on the sensor applicator, and the Dexcom app is not needed." : {
       "comment" : "Descriptive text on G7StartupView (1: appName)"
     },
+    "%1$@ failed" : {
+      "comment" : "Next sensor row value after it reported a failure (1: sensor name)"
+    },
     "%1$@ is now connected to the sensor directly. Readings arrive every 5 minutes after a %2$@ warm-up." : {
       "comment" : "Body of the pairing success screen (1: appName, 2: warm-up duration, e.g. 27 minutes)"
     },
     "%1$@ is now connected to the sensor directly. Readings arrive every 5 minutes once the sensor has warmed up." : {
       "comment" : "Body of the pairing success screen before the sensor reports its warm-up time (1: appName)"
+    },
+    "%1$@ takes over now, even if it is still warming up." : {
+      "comment" : "Message of the stop confirmation with a next sensor paired (1: its name)"
+    },
+    "%1$@ takes over once warmed up" : {
+      "comment" : "Next sensor row value before its first reading (1: sensor name)"
+    },
+    "%1$@ warming up" : {
+      "comment" : "Next sensor row value while it warms up (1: sensor name)"
     },
     "%1$@ will read glucose from the Dexcom app's session until you pair a sensor. The Dexcom app must stay installed for this to work." : {
       "comment" : "Explanation of eavesdropping mode on G7StartupView (1: appName)"
@@ -1950,6 +1962,12 @@
     "Direct Connection Available" : {
       "comment" : "Title of the settings notice offering to pair directly"
     },
+    "Discard Next Sensor" : {
+      "comment" : "Button to drop the sensor paired to take over"
+    },
+    "Discard Next Sensor?" : {
+      "comment" : "Title of the confirmation for dropping the next sensor"
+    },
     "Do not let a Dexcom app use this sensor from now on. A sensor works with only one app at a time." : {
       "comment" : "Reminder on the pairing success screen"
     },
@@ -3449,6 +3467,9 @@
     },
     "New Sensor" : {
       "comment" : "Navigation title of the apply-sensor screen"
+    },
+    "Next Sensor" : {
+      "comment" : "Row label for a sensor paired while the current one still reads"
     },
     "No sensor paired" : {
       "comment" : "Sensor card label when the CGM has been added but no sensor paired"
@@ -5825,6 +5846,15 @@
     "Step 7%@ of 7" : {
       "comment" : "Overpatch step counter (1: letter A to E)"
     },
+    "Stop Current Sensor" : {
+      "comment" : "Button to stop reading the current sensor"
+    },
+    "Stop Current Sensor?" : {
+      "comment" : "Title of the confirmation for stopping the current sensor"
+    },
+    "Stop Sensor" : {
+      "comment" : "Confirmation button to stop the current sensor"
+    },
     "That's it. Next, enter the pairing code from the applicator." : {
       "comment" : "Overpatch step E note: pairing is next"
     },
@@ -5846,6 +5876,9 @@
     "The box holds the applicator and an overpatch. The applicator inserts the sensor in one press; keep it afterwards, because the pairing code is printed on it." : {
       "comment" : "Apply-sensor screen: box contents and the code"
     },
+    "The current sensor stays in use. Pair the new sensor again to have it take over." : {
+      "comment" : "Message of the confirmation for dropping the next sensor"
+    },
     "The G7 integration raises these itself and delivers them as %1$@ notifications:" : {
       "comment" : "Sensor alerts paragraph of the alerts hand-off page (1: appName)"
     },
@@ -5857,6 +5890,9 @@
     },
     "The sensor connects for a few seconds about every five minutes, and the calibration goes with the next connection. If the sensor has not connected within five minutes, the calibration is dropped and you can enter it again. Until it is sent you can cancel it from the settings screen." : {
       "comment" : "Calibration advice: when it is sent"
+    },
+    "The sensor is no longer read. Pair a new sensor to get readings again." : {
+      "comment" : "Message of the stop confirmation without a next sensor"
     },
     "The sensor may refuse it" : {
       "comment" : "Calibration advice heading: refusals"
