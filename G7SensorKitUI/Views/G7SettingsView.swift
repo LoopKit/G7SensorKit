@@ -42,6 +42,7 @@ struct G7SettingsView: View {
     @State private var showingDexcomAppModeConfirmation = false
     @State private var showingDexcomAppModeInstructions = false
     @State private var showingHideSimulatedWarningSheet = false
+    @State private var showingEndSensorConfirmation = false
 
     init(didFinish: @escaping () -> Void, deleteCGM: @escaping () -> Void, pairNewSensor: @escaping () -> Void, pairCurrentSensor: @escaping () -> Void, viewModel: G7SettingsViewModel) {
         self.didFinish = didFinish
@@ -127,7 +128,6 @@ struct G7SettingsView: View {
             Section () {
                 switch viewModel.sessionMode {
                 case .direct:
-                    Button(LocalizedString("Pair New Sensor", comment: "Button title in settings to pair a replacement sensor"), action: pairNewSensor)
                     Button(LocalizedString("Use with the Dexcom App Instead", comment: "Button title in settings to go back to reading through the Dexcom app"), action: { showingDexcomAppModeConfirmation = true })
                 case .eavesdropping:
                     if !self.viewModel.scanning {
@@ -280,13 +280,30 @@ struct G7SettingsView: View {
                     )
                 }
                 if viewModel.sessionMode == .direct {
-                    if viewModel.needsNewSensor {
-                        // The one thing to do now; the same button also lives at
-                        // the bottom of the screen, but this is where the eye lands
-                        // after tapping an "expired" status.
+                    // The only way to pair a new sensor: during a live session the
+                    // current one has to be ended first. Before a pairing has found
+                    // its sensor there is nothing to end, so pairing again is offered.
+                    if viewModel.needsNewSensor || !hasSensor {
                         Button(action: pairNewSensor) {
                             Label(LocalizedString("Pair New Sensor", comment: "Button title in settings to pair a replacement sensor"), systemImage: "plus.circle.fill")
                                 .font(.headline)
+                        }
+                    } else {
+                        Button(action: { showingEndSensorConfirmation = true }) {
+                            Text(LocalizedString("End Current Sensor", comment: "Button title in settings to end the current sensor's session early"))
+                                .foregroundColor(.red)
+                        }
+                        .actionSheet(isPresented: $showingEndSensorConfirmation) {
+                            ActionSheet(
+                                title: Text(LocalizedString("End Current Sensor?", comment: "Title of the confirmation sheet to end the current sensor early")),
+                                message: Text(LocalizedString("This ends the current sensor's session early and moves it to sensor history. Pair it again if you end it by mistake.", comment: "Message of the confirmation sheet to end the current sensor early")),
+                                buttons: [
+                                    .destructive(Text(LocalizedString("End Current Sensor", comment: "Confirm button to end the current sensor early"))) {
+                                        viewModel.endCurrentSensor()
+                                    },
+                                    .cancel(),
+                                ]
+                            )
                         }
                     }
                     if let failure = viewModel.lastAuthenticationFailure {

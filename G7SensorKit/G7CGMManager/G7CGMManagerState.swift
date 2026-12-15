@@ -254,6 +254,49 @@ public struct G7CGMManagerState: RawRepresentable, Equatable {
 }
 
 extension G7CGMManagerState {
+    /// Drops everything that belonged to the current sensor; settings, Share and history stay.
+    /// Archive it as `previousSensor` first, since that reads the fields cleared here.
+    mutating func forgetCurrentSensor() {
+        // Identity and session
+        sensorID = nil
+        activatedAt = nil
+        pairedAt = nil
+        extendedVersion = nil
+        transmitterVersion = nil
+        latestReading = nil
+        latestReadingTimestamp = nil
+        latestConnect = nil
+
+        // Pairing and authentication
+        pairingCode = nil
+        sharedKey = nil
+        peripheralIdentifier = nil
+        sensorAuthenticity = .unverified
+        simulatedSensorWarningSuppressed = false
+        lastAuthenticationFailure = nil
+        lastAuthenticationFailureDate = nil
+
+        // Calibration
+        calibration = nil
+        calibrationBounds = nil
+        calibrationBoundsDate = nil
+
+        // Events and alerts already handled for this sensor
+        lifecycleAlertsScheduledFor = nil
+        sensorFailedAlertIssuedFor = nil
+        sensorEndRecordedFor = nil
+        sensorStartPendingFor = nil
+        sensorStartPendingSince = nil
+        sensorIssueReportedFor = nil
+        reportedSensorIssue = nil
+
+        // Failure
+        sensorFailureMessage = nil
+        sensorFailedAt = nil
+    }
+}
+
+extension G7CGMManagerState {
     /// What another controller needs to read this sensor directly: its identity, activation and
     /// pairing code. The link, key and readings are this controller's own.
     var sharedState: RawValue {
