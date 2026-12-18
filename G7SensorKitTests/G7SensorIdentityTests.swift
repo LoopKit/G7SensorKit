@@ -5,6 +5,7 @@
 //  Copyright © 2026 LoopKit Authors. All rights reserved.
 //
 
+import Security
 import XCTest
 @testable import G7SensorKit
 
@@ -73,5 +74,36 @@ final class G7SensorIdentityTests: XCTestCase {
 
     func testWrongLengthSignatureIsUnverified() {
         XCTAssertEqual(G7SensorIdentity.authenticity(leafCertificate: genuineLeaf, challengeSignature: Data(repeating: 0, count: 32), nonce: genuineNonce), .unverified)
+    }
+
+    func testGenuineSensorWithItsIntermediateIsGenuine() {
+        XCTAssertEqual(G7SensorIdentity.authenticity(leafCertificate: genuineLeaf, intermediateCertificate: G7SensorIdentity.dexcomSensorIntermediate, challengeSignature: genuineBlock, nonce: genuineNonce), .genuine)
+    }
+
+    func testIntermediateNotIssuedByTheRootDoesNotMakeAnEmulatorGenuine() {
+        XCTAssertEqual(G7SensorIdentity.authenticity(leafCertificate: simLeaf, intermediateCertificate: G7SensorIdentity.emulatorAnchor, challengeSignature: simBlock, nonce: simNonce), .simulated)
+    }
+
+    func testRootIssuesTheSensorAndDisplayIntermediates() {
+        XCTAssertTrue(isIssuedByRoot(G7SensorIdentity.dexcomSensorIntermediate))
+        XCTAssertTrue(isIssuedByRoot(G7DexcomCredentials.certificates[0]))
+        XCTAssertFalse(isIssuedByRoot(G7SensorIdentity.emulatorAnchor))
+    }
+
+    private func isIssuedByRoot(_ certificateDER: Data) -> Bool {
+        guard let certificate = SecCertificateCreateWithData(nil, certificateDER as CFData),
+              let root = SecCertificateCreateWithData(nil, G7SensorIdentity.dexcomRoot as CFData)
+        else {
+            return false
+        }
+        var trust: SecTrust?
+        guard SecTrustCreateWithCertificates([certificate, root] as CFArray, SecPolicyCreateBasicX509(), &trust) == errSecSuccess,
+              let trust = trust
+        else {
+            return false
+        }
+        SecTrustSetAnchorCertificates(trust, [root] as CFArray)
+        SecTrustSetAnchorCertificatesOnly(trust, true)
+        return SecTrustEvaluateWithError(trust, nil)
     }
 }
