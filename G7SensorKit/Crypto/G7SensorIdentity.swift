@@ -13,8 +13,8 @@ import Security
 /// Dexcom sensor, the g7sim development emulator, or could not be verified.
 ///
 /// A real G7 proves itself during pairing: it streams an X.509 P-256
-/// certificate chain whose leaf is signed by Dexcom's sensor intermediate
-/// `DEX01PG2`, and signs the display's key-challenge nonce with that leaf key
+/// certificate chain, an intermediate and a leaf, that leads to Dexcom's root
+/// `DEX00PG1`, and signs the display's key-challenge nonce with that leaf key
 /// (ECDSA-P256 over SHA256(nonce)). The g7sim emulator mirrors this with its
 /// own published CA, so the two are distinguishable. This is a safety marker —
 /// it never blocks a connection, and `.unverified` is treated like a real
@@ -29,9 +29,28 @@ public enum G7SensorAuthenticity: String, Equatable {
 
 enum G7SensorIdentity {
 
-    /// Dexcom's sensor intermediate (`CN=DEX01PG2`), captured from a real G7 on
-    /// 2026-10-10. A genuine sensor's leaf is signed by this.
-    static let dexcomSensorAnchor = Data(hexadecimalString: [
+    /// Dexcom's root (`CN=DEX00PG1`). It issues the sensor intermediates and
+    /// the display intermediate (`DEX03PG1`) in `G7DexcomCredentials`.
+    static let dexcomRoot = Data(hexadecimalString: [
+        "3082018c30820131a003020102021413ace98ccc364dac4b6a5f6ec9a9600ee3",
+        "55cb00300a06082a8648ce3d04030230133111300f06035504030c0844455830",
+        "30504731301e170d3230313032333139303231385a170d343531303137313930",
+        "3231385a30133111300f06035504030c0844455830305047313059301306072a",
+        "8648ce3d020106082a8648ce3d03010703420004ad6f1373281ff297a5df566d",
+        "dd5582e83e7a85c20e18f6de92bdbf41d97df5bdd6e704f2ba84afbeee020872",
+        "0c957d0f6f001037a5652362feb2c1838b2ff098a3633061300f0603551d1301",
+        "01ff040530030101ff301f0603551d230418301680149e0f1e36f3f276a701fe",
+        "8e883a6e26a635bd6afc301d0603551d0e041604149e0f1e36f3f276a701fe8e",
+        "883a6e26a635bd6afc300e0603551d0f0101ff040403020186300a06082a8648",
+        "ce3d0403020349003046022100c4916ffe1bf5724a1a4d65eaf85028219c542c",
+        "a70939208516f54ed4584ce17f022100962c11f4bd9f27016931a905dc2cfb71",
+        "8909d88108d7ed1be4cc4f0d9e049725"
+    ].joined())!
+
+    /// Dexcom's sensor intermediate (`CN=DEX01PG2`), issued by `dexcomRoot`.
+    /// Kept so a leaf it signed verifies even when the sensor's own
+    /// intermediate was not captured.
+    static let dexcomSensorIntermediate = Data(hexadecimalString: [
         "308201e93082018fa00302010202145bb833870d8ff2cb8bfb33c39c1ba24f96",
         "c8b9cd300a06082a8648ce3d04030230133111300f06035504030c0844455830",
         "30504731301e170d3233303931333137323830355a170d333830393039313732",
@@ -66,10 +85,16 @@ enum G7SensorIdentity {
         "e53e58221a1623de554be8a2b5c71e9497a6177fb8c3edf4871027"
     ].joined())!
 
-    /// Classifies a sensor from its leaf certificate, its 64-byte key-challenge
-    /// signature (raw r‖s), and the nonce the display sent in the `0C` request.
-    /// Never throws; anything it cannot verify is `.unverified`.
-    static func authenticity(leafCertificate: Data, challengeSignature: Data, nonce: Data) -> G7SensorAuthenticity {
+    /// Classifies a sensor from its leaf certificate, the intermediate it
+    /// streamed before it, its 64-byte key-challenge signature (raw r‖s), and
+    /// the nonce the display sent in the `0C` request. Never throws; anything
+    /// it cannot verify is `.unverified`.
+    static func authenticity(
+        leafCertificate: Data,
+        intermediateCertificate: Data? = nil,
+        challengeSignature: Data,
+        nonce: Data
+    ) -> G7SensorAuthenticity {
         guard challengeSignature.count == 64,
               let leaf = SecCertificateCreateWithData(nil, leafCertificate as CFData),
               let leafKey = SecCertificateCopyKey(leaf),
@@ -86,24 +111,27 @@ enum G7SensorIdentity {
             return .unverified
         }
 
-        if chains(leaf, toAnchor: dexcomSensorAnchor) {
+        let intermediates = [dexcomSensorIntermediate] + (intermediateCertificate.map { [$0] } ?? [])
+        if chains(leaf, through: intermediates, toAnchor: dexcomRoot) {
             return .genuine
         }
-        if chains(leaf, toAnchor: emulatorAnchor) {
+        if chains(leaf, through: [], toAnchor: emulatorAnchor) {
             return .simulated
         }
         return .unverified
     }
 
-    /// Whether `leaf` is signed by the single pinned `anchor` (used as the only
-    /// trust anchor, so neither system roots nor the sensor's own streamed
-    /// intermediate can substitute for it).
-    private static func chains(_ leaf: SecCertificate, toAnchor anchorDER: Data) -> Bool {
+    /// Whether `leaf` leads to the single pinned `anchor`, directly or through
+    /// one of `intermediates`. The anchor is the only trust anchor, so system
+    /// roots cannot substitute for it, and an intermediate counts only if the
+    /// anchor signed it.
+    private static func chains(_ leaf: SecCertificate, through intermediates: [Data], toAnchor anchorDER: Data) -> Bool {
         guard let anchor = SecCertificateCreateWithData(nil, anchorDER as CFData) else {
             return false
         }
+        let candidates = intermediates.compactMap { SecCertificateCreateWithData(nil, $0 as CFData) }
         var trust: SecTrust?
-        guard SecTrustCreateWithCertificates([leaf, anchor] as CFArray, SecPolicyCreateBasicX509(), &trust) == errSecSuccess,
+        guard SecTrustCreateWithCertificates(([leaf] + candidates + [anchor]) as CFArray, SecPolicyCreateBasicX509(), &trust) == errSecSuccess,
               let trust = trust
         else {
             return false
