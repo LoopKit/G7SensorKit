@@ -39,6 +39,10 @@ public enum G7AuthenticatorError: Error {
 
     /// The link was already gone when the handshake came to run.
     case linkLost
+
+    /// A proof the sensor sent during the key exchange (round 1, 2 or 3) did
+    /// not verify, so the exchange was stopped before the key was used.
+    case proofNotVerified(round: Int)
 }
 
 extension G7AuthenticatorError: CustomStringConvertible {
@@ -91,6 +95,11 @@ extension G7AuthenticatorError: CustomStringConvertible {
                 "The connection to the sensor was lost before authentication.",
                 comment: "Error description when the G7 link drops before authentication starts"
             )
+        case .proofNotVerified(let round):
+            return String(format: LocalizedString(
+                "The sensor's key-exchange proof for round %1$d did not verify, so pairing was stopped.",
+                comment: "Error description when a G7 sensor's EC-JPAKE proof fails verification (1: round number)"
+            ), round)
         }
     }
 }
@@ -312,6 +321,21 @@ final class G7Authenticator {
         let sensorRound1 = try exchangeRound(peripheral, round: 0, ours: ourRound1)
         let sensorRound2 = try exchangeRound(peripheral, round: 1, ours: ourRound2)
 
+        // Our round 3 is computed from the sensor's round-1 and round-2 keys, so
+        // the sensor must first prove it knows their private keys. Without that,
+        // a peer that chose its keys from ours could test pairing codes offline
+        // against our round 3.
+        let verify12Start = Date()
+        guard jpake.validateRound1Or2(sensorRound1) else {
+            report("Key exchange: the sensor's round 1 proof did not verify; stopping")
+            throw G7AuthenticatorError.proofNotVerified(round: 1)
+        }
+        guard jpake.validateRound1Or2(sensorRound2) else {
+            report("Key exchange: the sensor's round 2 proof did not verify; stopping")
+            throw G7AuthenticatorError.proofNotVerified(round: 2)
+        }
+        let verify12Seconds = Date().timeIntervalSince(verify12Start)
+
         let round3Start = Date()
         let ourRound3 = try jpake.makeRound3(peerRound1: sensorRound1, peerRound2: sensorRound2)
         let round3Seconds = Date().timeIntervalSince(round3Start)
@@ -323,17 +347,16 @@ final class G7Authenticator {
         try peripheral.writeCertificateBytes(ourRound3)
         let deriveSeconds = Date().timeIntervalSince(deriveStart)
 
-        report(String(format: "Key exchange complete (compute: rounds 1-2 %.0f ms before the first request, round 3 %.0f ms, secret %.0f ms)",
-                      precomputeSeconds * 1000, round3Seconds * 1000, deriveSeconds * 1000))
+        let verify3Start = Date()
+        guard jpake.validateRound3(peerRound1: sensorRound1, peerRound3: sensorRound3) else {
+            report("Key exchange: the sensor's round 3 proof did not verify; stopping")
+            throw G7AuthenticatorError.proofNotVerified(round: 3)
+        }
+        let verify3Seconds = Date().timeIntervalSince(verify3Start)
 
-        // Advisory only: the sensor does not require us to check its proofs,
-        // and the AES challenge below is the real gate.
-        let proofsVerified = jpake.validateRound1Or2(sensorRound1)
-            && jpake.validateRound1Or2(sensorRound2)
-            && jpake.validateRound3(peerRound1: sensorRound1, peerRound3: sensorRound3)
-        report(proofsVerified
-            ? "Key exchange: the sensor's proofs verified"
-            : "Key exchange: the sensor's proofs did not verify (advisory)")
+        report(String(format: "Key exchange complete, the sensor's proofs verified (compute: rounds 1-2 %.0f ms before the first request, proofs 1-2 %.0f ms, round 3 %.0f ms, secret %.0f ms, proof 3 %.0f ms)",
+                      precomputeSeconds * 1000, verify12Seconds * 1000, round3Seconds * 1000,
+                      deriveSeconds * 1000, verify3Seconds * 1000))
         return secret.prefix(16)
     }
 

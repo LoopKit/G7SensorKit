@@ -143,15 +143,14 @@ final class G7JPAKE {
     // MARK: - Verifying the sensor's proofs
 
     /// Whether a round-1 or round-2 cert from the sensor carries a valid
-    /// proof. Advisory: a sensor that fails this still pairs, and the AES
-    /// challenge later in the handshake is the real gate, so callers log
-    /// rather than abort.
+    /// proof that the sensor knows the private key of its public key. Our
+    /// round 3 must not go out unless both do.
     func validateRound1Or2(_ cert: G7PCert) -> Bool {
         verifyProof(base: G7P256.generator, cert: cert, party: G7JPAKE.peerParty)
     }
 
-    /// Whether the sensor's round-3 cert carries a valid proof. Advisory,
-    /// same as `validateRound1Or2`.
+    /// Whether the sensor's round-3 cert carries a valid proof. The shared
+    /// secret must not be used unless it does.
     func validateRound3(peerRound1: G7PCert, peerRound3: G7PCert) -> Bool {
         guard let keyPair1 = keyPair1, let keyPair2 = keyPair2 else {
             return false
@@ -196,6 +195,11 @@ final class G7JPAKE {
     /// Schnorr verification: `base * proof + publicKey * challenge` must
     /// reproduce the committed proof point.
     private func verifyProof(base: G7P256Point, cert: G7PCert, party: [UInt8]) -> Bool {
+        guard !cert.publicKey.isInfinity, G7P256.isOnCurve(cert.publicKey),
+              !cert.proofPoint.isInfinity, G7P256.isOnCurve(cert.proofPoint)
+        else {
+            return false
+        }
         let challenge = transcriptHash(
             base: base,
             proofPoint: cert.proofPoint,

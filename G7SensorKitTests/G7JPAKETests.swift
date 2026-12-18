@@ -317,6 +317,37 @@ class G7JPAKETests: XCTestCase {
         XCTAssertThrowsError(try jpake.makeRound3(peerRound1: sensor.round1, peerRound2: forgedCert(offCurve)))
     }
 
+    func testSensorRound2ProofValidates() {
+        let jpake = G7JPAKE(pairingCode: "1155")
+        let sensor = SimulatedSensor(pairingCode: "1155", seed: 5)
+        XCTAssertTrue(jpake.validateRound1Or2(sensor.round2))
+    }
+
+    func testProofWithOffCurvePointsIsRejected() {
+        let jpake = G7JPAKE(pairingCode: "1155")
+        let sensor = SimulatedSensor(pairingCode: "1155", seed: 5)
+        let offCurve = G7P256Point(x: G7P256.generator.x, y: G7BigUInt.addMod(G7P256.generator.y, .one, G7P256.p))
+        XCTAssertFalse(jpake.validateRound1Or2(forgedCert(G7JPAKETests.orderTwoLookalike)))
+        XCTAssertFalse(jpake.validateRound1Or2(G7PCert(publicKey: offCurve, proofPoint: sensor.round1.proofPoint, proof: sensor.round1.proof)))
+        XCTAssertFalse(jpake.validateRound1Or2(G7PCert(publicKey: sensor.round1.publicKey, proofPoint: offCurve, proof: sensor.round1.proof)))
+    }
+
+    /// A peer that sets its round-1 key to `k*G - X1` knows the discrete log
+    /// of our round-3 base, so our round 3 would let it test pairing codes
+    /// offline. It cannot prove knowledge of that key's private key, so the
+    /// check that gates our round 3 fails.
+    func testKeyBuiltFromOursFailsItsProof() throws {
+        let jpake = G7JPAKE(pairingCode: "1155")
+        let ourRound1 = try G7PCert(data: jpake.makeRound1())
+        _ = jpake.makeRound2()
+        let negatedOurs = G7P256Point(x: ourRound1.publicKey.x, y: G7BigUInt.subMod(.zero, ourRound1.publicKey.y, G7P256.p))
+        let chosenKey = G7P256.add(G7P256.multiplyGenerator(by: G7BigUInt(424_242)), negatedOurs)
+        XCTAssertTrue(G7P256.isOnCurve(chosenKey))
+        let randomizer = G7BigUInt(31_337)
+        let forged = G7PCert(publicKey: chosenKey, proofPoint: G7P256.multiplyGenerator(by: randomizer), proof: randomizer)
+        XCTAssertFalse(jpake.validateRound1Or2(forged))
+    }
+
     func testCoordinatesAtOrAboveThePrimeAreRejected() {
         let unreduced = G7P256Point(x: G7P256.generator.x + G7P256.p, y: G7P256.generator.y)
         XCTAssertThrowsError(try G7JPAKE.requireValidPeerPoint(unreduced))
