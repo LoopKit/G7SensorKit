@@ -220,7 +220,7 @@ final class G7WatchAcquisition: G7AcquisitionArm {
 
     private func adopt(_ peripheral: CBPeripheral) {
         if let pm = manager.activePeripheralManager { pm.peripheral = peripheral } else {
-            manager.activePeripheralManager = G7PeripheralManager(peripheral: peripheral, configuration: .dexcomG7, centralManager: central)
+            manager.activePeripheralManager = manager.makePeripheralManager(peripheral)
             manager.activePeripheralManager?.delegate = manager
         }
         manager.managedPeripherals[peripheral.identifier] = manager.activePeripheralManager

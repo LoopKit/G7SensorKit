@@ -34,3 +34,38 @@ class G7SensorKitTests: XCTestCase {
     }
 
 }
+
+class QueueActivityTests: XCTestCase {
+
+    func testOutermostBlockIsTrackedAndReported() {
+        let activity = QueueActivity("test queue", slowAfter: 0)
+        var reports: [String] = []
+        activity.onSlow { reports.append($0) }
+
+        XCTAssertEqual(activity.summary, "test queue: idle")
+        let outer = activity.begin("outer")
+        let inner = activity.begin("inner")
+        XCTAssertTrue(activity.summary.hasPrefix("test queue: in outer since "))
+        inner()
+        XCTAssertTrue(reports.isEmpty)
+        outer()
+        XCTAssertEqual(activity.summary, "test queue: idle")
+        XCTAssertEqual(reports.count, 1)
+        XCTAssertTrue(reports[0].hasPrefix("test queue held by outer for "))
+    }
+
+    func testFastBlockIsNotReported() {
+        let activity = QueueActivity("test queue", slowAfter: 60)
+        var reports: [String] = []
+        activity.onSlow { reports.append($0) }
+        activity.begin("quick")()
+        XCTAssertTrue(reports.isEmpty)
+    }
+
+    func testDelayNotedOnlyWhenLate() {
+        let queuedAt = Date(timeIntervalSince1970: 1_000_000)
+        XCTAssertEqual(G7Sensor.noteDelay("line", queuedAt: queuedAt, now: queuedAt.addingTimeInterval(1)), "line")
+        XCTAssertEqual(G7Sensor.noteDelay("line", queuedAt: queuedAt, now: queuedAt.addingTimeInterval(27_547)),
+                       "line [queued 1970-01-12 13:46:40 +0000, 27547.0 s earlier]")
+    }
+}
