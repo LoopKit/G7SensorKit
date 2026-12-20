@@ -133,6 +133,9 @@ public class G7CGMManager: CGMManager {
     /// What status observers were last told: they hear only of a change.
     private let lockedReportedStatus = Locked<(status: CGMManagerStatus, searching: Bool, note: String?)?>(nil)
 
+    /// When each delivery still waiting on Loop was handed over, oldest first.
+    private let lockedReadingsAwaitingLoop = Locked<[Date]>([])
+
     public weak var cgmManagerDelegate: CGMManagerDelegate? {
         get {
             return delegate.delegate
@@ -538,6 +541,9 @@ public class G7CGMManager: CGMManager {
             "sensorFailure: \(String(describing: state.sensorFailureMessage)) at \(String(describing: state.sensorFailedAt))",
             "previousSensor: \(String(describing: state.previousSensor?.rawValue))",
             "calibrationAdviceSeen: \(state.calibrationAdviceSeen)",
+            sensor.bluetoothManager.managerActivity.summary,
+            sensor.bluetoothManager.peripheralActivitySummary,
+            "readingsAwaitingLoop: \(lockedReadingsAwaitingLoop.value)",
         ]
         return lines.joined(separator: "\n")
     }
@@ -636,8 +642,15 @@ public class G7CGMManager: CGMManager {
     }
 
     private func updateDelegate(with result: CGMReadingResult) {
+        let handedOver = Date()
+        _ = lockedReadingsAwaitingLoop.mutate { $0.append(handedOver) }
         delegate.notify { delegate in
             await delegate?.cgmManager(self, hasNew: result)
+            _ = self.lockedReadingsAwaitingLoop.mutate { if !$0.isEmpty { $0.removeFirst() } }
+            let took = Date().timeIntervalSince(handedOver)
+            if took >= 10 {
+                self.logDeviceCommunication(String(format: "Loop took %.1f s to accept readings handed over at %@", took, String(describing: handedOver)), type: .connection)
+            }
         }
     }
 }

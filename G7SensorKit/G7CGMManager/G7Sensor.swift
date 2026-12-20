@@ -346,9 +346,17 @@ public final class G7Sensor: G7BluetoothManagerDelegate {
     }
 
     private func logToDevice(_ message: String, type: DeviceLogEntryType) {
+        let queuedAt = Date()
         delegateQueue.async {
-            self.delegate?.sensor(self, log: message, type: type)
+            self.delegate?.sensor(self, log: G7Sensor.noteDelay(message, queuedAt: queuedAt), type: type)
         }
+    }
+
+    /// A line that waited on the delegate queue says when it was written.
+    static func noteDelay(_ line: String, queuedAt: Date, now: Date = Date()) -> String {
+        let delay = now.timeIntervalSince(queuedAt)
+        guard delay >= 2 else { return line }
+        return line + String(format: " [queued %@, %.1f s earlier]", String(describing: queuedAt), delay)
     }
 
     private func logSend(_ data: Data, on characteristic: CGMServiceCharacteristicUUID) {
@@ -999,7 +1007,8 @@ public final class G7Sensor: G7BluetoothManagerDelegate {
 
     /// A device-log line from the bluetooth manager, forwarded to the host on the delegate queue.
     func bluetoothManager(_ manager: G7BluetoothManager, logEvent line: String) {
-        delegateQueue.async { self.delegate?.sensor(self, logEvent: line) }
+        let queuedAt = Date()
+        delegateQueue.async { self.delegate?.sensor(self, logEvent: G7Sensor.noteDelay(line, queuedAt: queuedAt)) }
     }
 
     /// A sensor passed in by another controller keeps the peripheral it finds; one set up here
