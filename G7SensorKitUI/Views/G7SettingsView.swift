@@ -77,7 +77,7 @@ struct G7SettingsView: View {
             sessionSection
             previousSensorSection
 
-            Section("Bluetooth") {
+            Section(LocalizedString("Bluetooth", comment: "Title for Bluetooth section")) {
                 if viewModel.scanning {
                     HStack {
                         Text(LocalizedString("Scanning", comment: "title for g7 settings connection status when scanning"))
@@ -131,7 +131,7 @@ struct G7SettingsView: View {
                     Button(LocalizedString("Use with the Dexcom App Instead", comment: "Button title in settings to go back to reading through the Dexcom app"), action: { showingDexcomAppModeConfirmation = true })
                 case .eavesdropping:
                     if !self.viewModel.scanning {
-                        Button("Scan for new sensor", action: {
+                        Button(LocalizedString("Scan for new sensor", comment: "Button title in settings to scan for a new sensor"), action: {
                             self.viewModel.scanForNewSensor()
                         })
                     }
@@ -511,12 +511,12 @@ struct G7SettingsView: View {
                 .foregroundColor(.red)
         }).actionSheet(isPresented: $showingDeletionSheet) {
             ActionSheet(
-                title: Text("Are you sure you want to delete this CGM?"),
+                title: Text(LocalizedString("Are you sure you want to delete this CGM?", comment: "Title of the confirmation sheet for removing CGM")),
                 message: viewModel.sessionMode == .direct
                     ? Text(LocalizedString("The sensor stays reserved for this phone for about 15 minutes. To use it with another app, wait that long, then forget the sensor under Settings > Bluetooth before pairing there.", comment: "Delete CGM sheet message in direct mode about the sensor lease and iOS bond"))
                     : nil,
                 buttons: [
-                    .destructive(Text("Delete CGM")) {
+                    .destructive(Text(LocalizedString("Delete CGM", comment: "Button label for removing CGM"))) {
                         self.deleteCGM()
                     },
                     .cancel(),
@@ -853,7 +853,7 @@ struct G7SettingsView: View {
 
 
     private var doneButton: some View {
-        Button("Done", action: {
+        Button(LocalizedString("Done", comment: "Button title to finish G7 settings"), action: {
             self.didFinish()
         })
     }
