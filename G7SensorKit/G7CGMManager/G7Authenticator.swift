@@ -151,8 +151,9 @@ final class G7Authenticator {
     private let displayType: G7DisplayType
 
     /// Captured during a fresh pairing to classify the sensor afterwards: its
-    /// leaf certificate, the nonce we sent in the key challenge, and the
-    /// signature it returned.
+    /// intermediate and leaf certificates, the nonce we sent in the key
+    /// challenge, and the signature it returned.
+    private var sensorIntermediateCertificate: Data?
     private var sensorLeafCertificate: Data?
     private var keyChallengeNonce: Data?
     private var keyChallengeSignature: Data?
@@ -291,7 +292,12 @@ final class G7Authenticator {
         else {
             return .unverified
         }
-        return G7SensorIdentity.authenticity(leafCertificate: leaf, challengeSignature: signature, nonce: nonce)
+        return G7SensorIdentity.authenticity(
+            leafCertificate: leaf,
+            intermediateCertificate: sensorIntermediateCertificate,
+            challengeSignature: signature,
+            nonce: nonce
+        )
     }
 
     // MARK: - EC-JPAKE
@@ -445,10 +451,15 @@ final class G7Authenticator {
         }
 
         let theirs = try waitForCertificateBytes(peripheral, buffer: buffer, count: expectedLength, step: step)
-        // Index 1 is the sensor's leaf certificate (index 0 is the issuing
-        // intermediate), which classifies the sensor after the handshake.
-        if index == 1 {
+        // Index 0 is the sensor's intermediate and index 1 its leaf, which
+        // together classify the sensor after the handshake.
+        switch index {
+        case 0:
+            sensorIntermediateCertificate = theirs
+        case 1:
             sensorLeafCertificate = theirs
+        default:
+            break
         }
         report("\(step): received \(theirs.count) bytes, sending ours (\(certificate.count) bytes)")
         try peripheral.writeCertificateBytes(certificate)
