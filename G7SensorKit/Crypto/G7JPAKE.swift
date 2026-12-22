@@ -12,6 +12,12 @@ enum G7JPAKEError: Error {
     /// `makeRound3` or `deriveSharedKey` was called before both of our own
     /// ephemeral keypairs existed.
     case outOfOrder
+
+    /// A point the sensor sent is not a point on P-256, or is the point at
+    /// infinity, or the exchange landed on infinity. A genuine sensor never
+    /// does this; a device that does could steer the derived key to a value
+    /// it knows without the pairing code, so the exchange stops here.
+    case invalidPeerPoint
 }
 
 /// Client side of the password-authenticated key exchange a G7-family sensor
@@ -23,8 +29,7 @@ enum G7JPAKEError: Error {
 /// AES-128 key that authenticates every later reconnect.
 ///
 /// Deviations from textbook EC-JPAKE, all of them things the sensor requires:
-/// the party identifiers are fixed strings, the round-3 proof uses a fixed
-/// randomizer rather than a fresh one, and the transcript hash covers
+/// the party identifiers are fixed strings, and the transcript hash covers
 /// length-prefixed uncompressed points in a specific order.
 final class G7JPAKE {
 
@@ -33,13 +38,9 @@ final class G7JPAKE {
     /// Party identifier attached to proofs we generate.
     private static let ownParty = Array("client".utf8)
 
-    /// Party identifier attached to proofs the sensor generates.
-    private static let peerParty: [UInt8] = [0x37, 0x56, 0x27, 0x67, 0x56, 0x27]
-
-    /// The randomizer the sensor expects in our round-3 proof. Fixed, not
-    /// drawn fresh: the sensor reproduces this value when it verifies.
-    private static let round3Randomizer = G7BigUInt(bigEndianBytes: Data(hexadecimalString:
-        "fbc971b837e9491e45a4179ed33865c508a1e0a1d350f5af0f96370695fdc393")!)
+    /// Party identifier attached to proofs the sensor generates: "server", as
+    /// in mbedtls EC-JPAKE.
+    private static let peerParty = Array("server".utf8)
 
     /// The pairing code as a big-endian integer over its ASCII digits.
     private let pin: G7BigUInt
@@ -86,17 +87,21 @@ final class G7JPAKE {
         guard let keyPair1 = keyPair1, let keyPair2 = keyPair2 else {
             throw G7JPAKEError.outOfOrder
         }
+        try G7JPAKE.requireValidPeerPoint(peerRound1.publicKey)
+        try G7JPAKE.requireValidPeerPoint(peerRound2.publicKey)
         let blindedKey = G7BigUInt.mulMod(keyPair2.privateKey, pin, G7P256.order)
         let base = G7P256.add(
             G7P256.add(keyPair1.publicKey, peerRound1.publicKey),
             peerRound2.publicKey
         )
+        guard !base.isInfinity else {
+            throw G7JPAKEError.invalidPeerPoint
+        }
         let publicKey = G7P256.multiply(base, by: blindedKey)
         return makeCert(
             base: base,
             publicKey: publicKey,
-            privateKey: blindedKey,
-            randomizer: G7JPAKE.round3Randomizer
+            privateKey: blindedKey
         ).encoded
     }
 
@@ -106,6 +111,12 @@ final class G7JPAKE {
         guard let keyPair2 = keyPair2 else {
             throw G7JPAKEError.outOfOrder
         }
+        // The two points the key is computed from. Without these checks a
+        // point off the curve (for example one with y = 0, which the
+        // arithmetic treats as having order two) forces the shared point to
+        // a fixed value whatever the pairing code is.
+        try G7JPAKE.requireValidPeerPoint(peerRound2.publicKey)
+        try G7JPAKE.requireValidPeerPoint(peerRound3.publicKey)
         // Strip our own blinding from the sensor's confirmation value, then
         // apply our round-2 private key to land on the shared point.
         let blindedKey = G7BigUInt.mulMod(keyPair2.privateKey, pin, G7P256.order)
@@ -114,21 +125,32 @@ final class G7JPAKE {
             G7P256.add(peerRound3.publicKey, G7P256.multiply(peerRound2.publicKey, by: unblind)),
             by: keyPair2.privateKey
         )
+        guard !shared.isInfinity else {
+            throw G7JPAKEError.invalidPeerPoint
+        }
         return Data(SHA256.hash(data: shared.x.bigEndianBytes(paddedTo: 32)))
+    }
+
+    /// A public key from the sensor must be a finite point on the curve with
+    /// both coordinates below the field prime. P-256 has cofactor 1, so that
+    /// also rules out small-subgroup points.
+    static func requireValidPeerPoint(_ point: G7P256Point) throws {
+        guard !point.isInfinity, G7P256.isOnCurve(point) else {
+            throw G7JPAKEError.invalidPeerPoint
+        }
     }
 
     // MARK: - Verifying the sensor's proofs
 
     /// Whether a round-1 or round-2 cert from the sensor carries a valid
-    /// proof. Advisory: a sensor that fails this still pairs, and the AES
-    /// challenge later in the handshake is the real gate, so callers log
-    /// rather than abort.
+    /// proof that the sensor knows the private key of its public key. Our
+    /// round 3 must not go out unless both do.
     func validateRound1Or2(_ cert: G7PCert) -> Bool {
         verifyProof(base: G7P256.generator, cert: cert, party: G7JPAKE.peerParty)
     }
 
-    /// Whether the sensor's round-3 cert carries a valid proof. Advisory,
-    /// same as `validateRound1Or2`.
+    /// Whether the sensor's round-3 cert carries a valid proof. The shared
+    /// secret must not be used unless it does.
     func validateRound3(peerRound1: G7PCert, peerRound3: G7PCert) -> Bool {
         guard let keyPair1 = keyPair1, let keyPair2 = keyPair2 else {
             return false
@@ -173,6 +195,11 @@ final class G7JPAKE {
     /// Schnorr verification: `base * proof + publicKey * challenge` must
     /// reproduce the committed proof point.
     private func verifyProof(base: G7P256Point, cert: G7PCert, party: [UInt8]) -> Bool {
+        guard !cert.publicKey.isInfinity, G7P256.isOnCurve(cert.publicKey),
+              !cert.proofPoint.isInfinity, G7P256.isOnCurve(cert.proofPoint)
+        else {
+            return false
+        }
         let challenge = transcriptHash(
             base: base,
             proofPoint: cert.proofPoint,

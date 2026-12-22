@@ -15,7 +15,7 @@ import XCTest
 /// protocol and not merely agreeing with itself.
 private final class SimulatedSensor {
     /// The identifier the sensor attaches to its own proofs.
-    static let party: [UInt8] = [0x37, 0x56, 0x27, 0x67, 0x56, 0x27]
+    static let party = Array("server".utf8)
 
     private let pin: G7BigUInt
     private let privateKey1: G7BigUInt
@@ -161,6 +161,26 @@ class G7JPAKETests: XCTestCase {
         XCTAssertTrue(result.clientJPAKE.validateRound3(peerRound1: result.sensor1, peerRound3: result.sensor3))
     }
 
+    /// A round-1 proof as a sensor would make it, over the given party identifier.
+    private func sensorProof(party: [UInt8]) -> G7PCert {
+        let privateKey = G7BigUInt(7_654_321)
+        let randomizer = G7BigUInt(1_234_567)
+        let publicKey = G7P256.multiplyGenerator(by: privateKey)
+        let proofPoint = G7P256.multiplyGenerator(by: randomizer)
+        let challenge = SimulatedSensor.transcriptHash(
+            base: G7P256.generator, proofPoint: proofPoint, publicKey: publicKey, party: party
+        )
+        let proof = G7BigUInt.subMod(randomizer, G7BigUInt.mulMod(challenge, privateKey, G7P256.order), G7P256.order)
+        return G7PCert(publicKey: publicKey, proofPoint: proofPoint, proof: proof)
+    }
+
+    /// Proofs are checked against "server", and not against the byte-swapped form of it.
+    func testSensorProofsAreCheckedAgainstTheServerIdentifier() {
+        let jpake = G7JPAKE(pairingCode: "1155")
+        XCTAssertTrue(jpake.validateRound1Or2(sensorProof(party: Array("server".utf8))))
+        XCTAssertFalse(jpake.validateRound1Or2(sensorProof(party: [0x37, 0x56, 0x27, 0x67, 0x56, 0x27])))
+    }
+
     func testTamperedSensorProofIsRejected() throws {
         let result = try exchange(clientCode: "1155", sensorCode: "1155")
         let tampered = G7PCert(
@@ -189,18 +209,51 @@ class G7JPAKETests: XCTestCase {
         XCTAssertEqual(recomputed, ourRound1.proofPoint)
     }
 
-    func testRound3UsesTheFixedRandomizer() throws {
-        // The sensor reproduces our round-3 commitment, so it must come from
-        // the fixed randomizer rather than a fresh draw: two runs with the
-        // same keys must produce the same proof point.
-        let makeRound3: () throws -> G7PCert = {
-            let jpake = G7JPAKE(pairingCode: "1155", random: { count in Data(repeating: 0x42, count: count) })
+    /// A fixed randomizer in the round-3 proof would let anyone who captured
+    /// the pairing solve the proof for the blinded key, try the 10,000 codes
+    /// against our round-2 public key, and rebuild the session key. Each run
+    /// must commit to a fresh one.
+    func testRound3DrawsAFreshRandomizer() throws {
+        // Rounds 1 and 2 draw a private key and a randomizer each (four
+        // draws), identical in both runs. Only the fifth draw, the round-3
+        // randomizer, differs between the runs.
+        func makeRound3(run: UInt8) throws -> G7PCert {
+            var draws = 0
+            let jpake = G7JPAKE(pairingCode: "1155", random: { count in
+                draws += 1
+                return Data(repeating: draws <= 4 ? 0x42 : run, count: count)
+            })
             let sensor = SimulatedSensor(pairingCode: "1155", seed: 5)
             _ = jpake.makeRound1()
             _ = jpake.makeRound2()
             return try G7PCert(data: jpake.makeRound3(peerRound1: sensor.round1, peerRound2: sensor.round2))
         }
-        XCTAssertEqual(try makeRound3().proofPoint, try makeRound3().proofPoint)
+        let first = try makeRound3(run: 1)
+        let second = try makeRound3(run: 2)
+        XCTAssertEqual(first.publicKey, second.publicKey)
+        XCTAssertNotEqual(first.proofPoint, second.proofPoint)
+    }
+
+    /// Our round-3 proof verifies under the standard Schnorr check, which is
+    /// all a verifier needs: it never has to know the randomizer.
+    func testOurRound3ProofVerifiesWithoutKnowingTheRandomizer() throws {
+        let jpake = G7JPAKE(pairingCode: "1155")
+        let sensor = SimulatedSensor(pairingCode: "1155", seed: 5)
+        let ourRound1 = try G7PCert(data: jpake.makeRound1())
+        _ = jpake.makeRound2()
+        let ourRound3 = try G7PCert(data: jpake.makeRound3(peerRound1: sensor.round1, peerRound2: sensor.round2))
+        let base = G7P256.add(G7P256.add(ourRound1.publicKey, sensor.round1.publicKey), sensor.round2.publicKey)
+        let challenge = SimulatedSensor.transcriptHash(
+            base: base,
+            proofPoint: ourRound3.proofPoint,
+            publicKey: ourRound3.publicKey,
+            party: Array("client".utf8)
+        )
+        let recomputed = G7P256.add(
+            G7P256.multiply(base, by: ourRound3.proof),
+            G7P256.multiply(ourRound3.publicKey, by: challenge)
+        )
+        XCTAssertEqual(recomputed, ourRound3.proofPoint)
     }
 
     func testCertEncodingRoundTrip() throws {
@@ -216,6 +269,90 @@ class G7JPAKETests: XCTestCase {
     func testCertRejectsWrongLength() {
         XCTAssertThrowsError(try G7PCert(data: Data(repeating: 0, count: 159)))
         XCTAssertThrowsError(try G7PCert(data: Data(repeating: 0, count: 161)))
+    }
+
+    /// A point with y = 0 is not on P-256, but the doubling formula treats it
+    /// as a point of order two, so without validation it pins the shared
+    /// point to a value that does not depend on the pairing code.
+    private static let orderTwoLookalike = G7P256Point(x: .zero, y: .zero)
+
+    private func forgedCert(_ point: G7P256Point) -> G7PCert {
+        G7PCert(publicKey: point, proofPoint: G7P256.generator, proof: .one)
+    }
+
+    func testDerivationRejectsAnOffCurveRound2Key() {
+        let jpake = G7JPAKE(pairingCode: "1155")
+        let sensor = SimulatedSensor(pairingCode: "1155", seed: 5)
+        _ = jpake.makeRound1()
+        let clientRound2 = try! G7PCert(data: jpake.makeRound2())
+        let sensorRound3 = sensor.round3(clientRound1: sensor.round1, clientRound2: clientRound2)
+        XCTAssertThrowsError(try jpake.deriveSharedSecret(
+            peerRound2: forgedCert(G7JPAKETests.orderTwoLookalike),
+            peerRound3: sensorRound3
+        )) { error in
+            XCTAssertEqual(error as? G7JPAKEError, .invalidPeerPoint)
+        }
+    }
+
+    func testDerivationRejectsAnOffCurveRound3Key() {
+        let jpake = G7JPAKE(pairingCode: "1155")
+        let sensor = SimulatedSensor(pairingCode: "1155", seed: 5)
+        _ = jpake.makeRound1()
+        _ = jpake.makeRound2()
+        XCTAssertThrowsError(try jpake.deriveSharedSecret(
+            peerRound2: sensor.round2,
+            peerRound3: forgedCert(G7JPAKETests.orderTwoLookalike)
+        )) { error in
+            XCTAssertEqual(error as? G7JPAKEError, .invalidPeerPoint)
+        }
+    }
+
+    func testRound3RejectsOffCurveSensorKeys() {
+        let jpake = G7JPAKE(pairingCode: "1155")
+        let sensor = SimulatedSensor(pairingCode: "1155", seed: 5)
+        _ = jpake.makeRound1()
+        _ = jpake.makeRound2()
+        let offCurve = G7P256Point(x: G7P256.generator.x, y: G7BigUInt.addMod(G7P256.generator.y, .one, G7P256.p))
+        XCTAssertThrowsError(try jpake.makeRound3(peerRound1: forgedCert(offCurve), peerRound2: sensor.round2))
+        XCTAssertThrowsError(try jpake.makeRound3(peerRound1: sensor.round1, peerRound2: forgedCert(offCurve)))
+    }
+
+    func testSensorRound2ProofValidates() {
+        let jpake = G7JPAKE(pairingCode: "1155")
+        let sensor = SimulatedSensor(pairingCode: "1155", seed: 5)
+        XCTAssertTrue(jpake.validateRound1Or2(sensor.round2))
+    }
+
+    func testProofWithOffCurvePointsIsRejected() {
+        let jpake = G7JPAKE(pairingCode: "1155")
+        let sensor = SimulatedSensor(pairingCode: "1155", seed: 5)
+        let offCurve = G7P256Point(x: G7P256.generator.x, y: G7BigUInt.addMod(G7P256.generator.y, .one, G7P256.p))
+        XCTAssertFalse(jpake.validateRound1Or2(forgedCert(G7JPAKETests.orderTwoLookalike)))
+        XCTAssertFalse(jpake.validateRound1Or2(G7PCert(publicKey: offCurve, proofPoint: sensor.round1.proofPoint, proof: sensor.round1.proof)))
+        XCTAssertFalse(jpake.validateRound1Or2(G7PCert(publicKey: sensor.round1.publicKey, proofPoint: offCurve, proof: sensor.round1.proof)))
+    }
+
+    /// A peer that sets its round-1 key to `k*G - X1` knows the discrete log
+    /// of our round-3 base, so our round 3 would let it test pairing codes
+    /// offline. It cannot prove knowledge of that key's private key, so the
+    /// check that gates our round 3 fails.
+    func testKeyBuiltFromOursFailsItsProof() throws {
+        let jpake = G7JPAKE(pairingCode: "1155")
+        let ourRound1 = try G7PCert(data: jpake.makeRound1())
+        _ = jpake.makeRound2()
+        let negatedOurs = G7P256Point(x: ourRound1.publicKey.x, y: G7BigUInt.subMod(.zero, ourRound1.publicKey.y, G7P256.p))
+        let chosenKey = G7P256.add(G7P256.multiplyGenerator(by: G7BigUInt(424_242)), negatedOurs)
+        XCTAssertTrue(G7P256.isOnCurve(chosenKey))
+        let randomizer = G7BigUInt(31_337)
+        let forged = G7PCert(publicKey: chosenKey, proofPoint: G7P256.multiplyGenerator(by: randomizer), proof: randomizer)
+        XCTAssertFalse(jpake.validateRound1Or2(forged))
+    }
+
+    func testCoordinatesAtOrAboveThePrimeAreRejected() {
+        let unreduced = G7P256Point(x: G7P256.generator.x + G7P256.p, y: G7P256.generator.y)
+        XCTAssertThrowsError(try G7JPAKE.requireValidPeerPoint(unreduced))
+        XCTAssertThrowsError(try G7JPAKE.requireValidPeerPoint(.infinity))
+        XCTAssertNoThrow(try G7JPAKE.requireValidPeerPoint(G7P256.generator))
     }
 
     func testOutOfOrderUse() {

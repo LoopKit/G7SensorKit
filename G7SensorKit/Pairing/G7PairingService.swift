@@ -477,6 +477,9 @@ public final class G7PairingService {
         case G7AuthenticatorError.challengeMismatch?:
             // Proof that this sensor does not belong to the entered code.
             action = planner.abandonCurrentCandidate(reason: String(describing: error!))
+        case G7AuthenticatorError.proofNotVerified?:
+            // It does not prove its keys the way a sensor does; trying it again cannot help.
+            action = planner.abandonCurrentCandidate(reason: String(describing: error!))
         default:
             action = planner.recordFailure()
         }
