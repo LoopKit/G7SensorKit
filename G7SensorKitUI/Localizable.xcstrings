@@ -2108,6 +2108,15 @@
         }
       }
     },
+    "End Current Sensor" : {
+      "comment" : "Button title in settings to end the current sensor's session early\nConfirm button to end the current sensor early"
+    },
+    "End Current Sensor?" : {
+      "comment" : "Title of the confirmation sheet to end the current sensor early"
+    },
+    "Ended" : {
+      "comment" : "Row label for when the previous sensor's session was ended before a replacement was paired"
+    },
     "Enter Code" : {
       "comment" : "Navigation title of the screen where the pairing code is typed"
     },
@@ -5866,6 +5875,9 @@
     },
     "The sensor stays reserved for this phone for about 15 minutes. To use it with another app, wait that long, then forget the sensor under Settings > Bluetooth before pairing there." : {
       "comment" : "Delete CGM sheet message in direct mode about the sensor lease and iOS bond"
+    },
+    "This ends the current sensor's session early and moves it to sensor history. Pair it again if you end it by mistake." : {
+      "comment" : "Message of the confirmation sheet to end the current sensor early"
     },
     "This sensor has been used by the Dexcom app. Wait about 15 minutes after it last connected, then pair." : {
       "comment" : "Dexcom app warning: lease wait when moving an existing session"

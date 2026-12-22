@@ -105,6 +105,8 @@ struct G7PreviousSensorView: View {
             return LocalizedString("Failed", comment: "Row label for when the previous sensor failed")
         case .sessionEnded:
             return LocalizedString("Session Ended", comment: "Row label for when the previous sensor's session ended")
+        case .userEnded:
+            return LocalizedString("Ended", comment: "Row label for when the previous sensor's session was ended before a replacement was paired")
         }
     }
 }
