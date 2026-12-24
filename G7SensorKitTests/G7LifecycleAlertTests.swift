@@ -251,6 +251,29 @@ class G7LifecycleAlertManagerTests: XCTestCase {
         XCTAssertTrue(recorder.retracted.contains { $0.alertIdentifier == G7LifecycleAlert.connectionRefused.rawValue })
     }
 
+    func testLostBondSaysHowToRecoverUntilAReading() {
+        var state = G7CGMManagerState()
+        state.sessionMode = .direct
+        state.sensorID = "DXCM99"
+        state.activatedAt = Date(timeIntervalSinceNow: -3600)
+        state.pairingCode = "1155"
+        let manager = makeManager(state: state)
+
+        // As CoreBluetooth reports it, at every connect until the sensor is forgotten in Settings.
+        let error = NSError(domain: CBErrorDomain, code: CBError.Code.peerRemovedPairingInformation.rawValue)
+        manager.sensor(manager.sensor, didError: error)
+        manager.sensor(manager.sensor, didError: error)
+        settle()
+        XCTAssertNotNil(manager.state.lastAuthenticationFailure)
+        XCTAssertEqual(recorder.issued.filter { $0.identifier.alertIdentifier == "bluetoothPairingLost" }.count, 1)
+        XCTAssertFalse(recorder.issued.contains { $0.identifier.alertIdentifier == G7LifecycleAlert.connectionRefused.rawValue })
+
+        manager.sensor(manager.sensor, didRead: okReading)
+        settle()
+        XCTAssertNil(manager.state.lastAuthenticationFailure)
+        XCTAssertTrue(recorder.retracted.contains { $0.alertIdentifier == "bluetoothPairingLost" })
+    }
+
     /// LibreLoop #13: alerts left standing when the CGM is deleted are
     /// replayed by Loop at every launch until acknowledged. Deleting must
     /// retract every alert this manager can issue, and must do so before the

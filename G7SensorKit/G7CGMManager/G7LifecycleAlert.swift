@@ -33,6 +33,9 @@ enum G7LifecycleAlert: String, CaseIterable {
     /// A pairing ran but its Bluetooth bond never finished (the system's pairing request could not show with
     /// the app in the background), so the sensor refused the key afterwards.
     case pairingUnfinished
+    /// The sensor no longer has its half of the Bluetooth bond. iOS refuses every connect, with no prompt,
+    /// until the user forgets the sensor in Settings.
+    case bluetoothPairingLost
 
     /// How long before nominal expiry each warning fires.
     static let expiringSoonLeadTime = TimeInterval(hours: 24)
@@ -53,7 +56,7 @@ enum G7LifecycleAlert: String, CaseIterable {
         switch self {
         case .sensorExpiringSoon:
             return .active
-        case .sensorExpiringImminently, .sensorExpired, .sessionEnded, .signalLoss, .connectionRefused, .pairingUnfinished:
+        case .sensorExpiringImminently, .sensorExpired, .sessionEnded, .signalLoss, .connectionRefused, .pairingUnfinished, .bluetoothPairingLost:
             return .timeSensitive
         case .sensorFailed:
             return .critical
@@ -78,6 +81,8 @@ enum G7LifecycleAlert: String, CaseIterable {
             return LocalizedString("Sensor Connection Refused", comment: "Alert title when the sensor refuses authentication")
         case .pairingUnfinished:
             return LocalizedString("Sensor Pairing Not Finished", comment: "Alert title when a G7 pairing's Bluetooth bond did not complete")
+        case .bluetoothPairingLost:
+            return LocalizedString("Sensor Bluetooth Pairing Lost", comment: "Alert title when the sensor lost its Bluetooth bond")
         }
     }
 
@@ -99,6 +104,8 @@ enum G7LifecycleAlert: String, CaseIterable {
             return LocalizedString("The sensor refused to connect. It may be in use by another phone or app. Open the CGM settings for details.", comment: "Alert body when the sensor refuses authentication")
         case .pairingUnfinished:
             return LocalizedString("The pairing code was right, but pairing could not finish with the app in the background. Open the app and keep it open until a glucose reading shows, and accept the Bluetooth pairing request if one appears.", comment: "Alert body when a G7 pairing's Bluetooth bond did not complete")
+        case .bluetoothPairingLost:
+            return LocalizedString("No readings can arrive until you pair again. In the Settings app, open Bluetooth, tap the info button next to your sensor (its name starts with DXCM), and choose Forget This Device. Then open this app, keep it open, and tap Pair when asked.", comment: "Alert body and settings warning when the sensor lost its Bluetooth bond")
         }
     }
 

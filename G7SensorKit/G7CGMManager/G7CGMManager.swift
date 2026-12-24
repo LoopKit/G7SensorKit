@@ -6,6 +6,7 @@
 //  Copyright © 2022 LoopKit Authors. All rights reserved.
 //
 
+import CoreBluetooth
 import Foundation
 import HealthKit
 import LoopKit
@@ -925,9 +926,8 @@ extension G7CGMManager: G7SensorDelegate {
             state.sharedKey = sharedKey
             state.sensorAuthenticity = authenticity
             state.peripheralIdentifier = sensor.credentials.peripheralIdentifier
-            state.lastAuthenticationFailure = nil
-            state.lastAuthenticationFailureDate = nil
         }
+        clearAuthenticationFailure()
     }
 
     public func sensor(_ sensor: G7Sensor, didAdoptPeripheral identifier: UUID?) {
@@ -1259,6 +1259,8 @@ extension G7CGMManager: G7SensorDelegate {
     /// produces every so often.
     private func authenticationFailureDescription(for error: Error) -> String? {
         switch error {
+        case CBError.peerRemovedPairingInformation:
+            return G7LifecycleAlert.bluetoothPairingLost.body
         case G7AuthenticatorError.rejected(_, .noAppKey):
             // Recovered unattended by the session; nothing for the user to do.
             return nil
@@ -1271,26 +1273,38 @@ extension G7CGMManager: G7SensorDelegate {
 
     public func sensor(_ sensor: G7Sensor, didError error: Error) {
         if let description = authenticationFailureDescription(for: error) {
-            let isNew = state.lastAuthenticationFailure == nil
+            let alert: G7LifecycleAlert
+            let isNew: Bool
+            if case CBError.peerRemovedPairingInformation = error {
+                alert = .bluetoothPairingLost
+                isNew = state.lastAuthenticationFailure != description
+            } else {
+                alert = .connectionRefused
+                isNew = state.lastAuthenticationFailure == nil
+            }
             mutateState { state in
                 state.lastAuthenticationFailure = description
                 state.lastAuthenticationFailureDate = Date()
             }
             if isNew {
-                issueLifecycleAlert(.connectionRefused)
+                issueLifecycleAlert(alert)
             }
         }
         logDeviceCommunication("Sensor error \(error)", type: .error)
     }
 
-    public func sensor(_ sensor: G7Sensor, didRead message: G7GlucoseMessage) {
-        if state.lastAuthenticationFailure != nil {
-            mutateState { state in
-                state.lastAuthenticationFailure = nil
-                state.lastAuthenticationFailureDate = nil
-            }
-            retractLifecycleAlert(.connectionRefused)
+    private func clearAuthenticationFailure() {
+        guard state.lastAuthenticationFailure != nil else { return }
+        mutateState { state in
+            state.lastAuthenticationFailure = nil
+            state.lastAuthenticationFailureDate = nil
         }
+        retractLifecycleAlert(.connectionRefused)
+        retractLifecycleAlert(.bluetoothPairingLost)
+    }
+
+    public func sensor(_ sensor: G7Sensor, didRead message: G7GlucoseMessage) {
+        clearAuthenticationFailure()
         if pairingUnfinishedAlertPending {
             pairingUnfinishedAlertPending = false
             retractLifecycleAlert(.pairingUnfinished)
