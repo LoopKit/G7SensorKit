@@ -104,6 +104,13 @@ class G7LifecycleAlertScheduleTests: XCTestCase {
         }
         XCTAssertEqual(G7LifecycleAlert.sensorFailed.interruptionLevel, .critical)
     }
+
+    func testExpiryRemindersDoNotBreakThroughFocus() {
+        XCTAssertEqual(G7LifecycleAlert.sensorExpiringSoon.interruptionLevel, .active)
+        XCTAssertEqual(G7LifecycleAlert.sensorExpiringImminently.interruptionLevel, .active)
+        XCTAssertEqual(G7LifecycleAlert.sensorExpired.interruptionLevel, .active)
+        XCTAssertEqual(G7LifecycleAlert.sessionEnded.interruptionLevel, .timeSensitive)
+    }
 }
 
 @MainActor

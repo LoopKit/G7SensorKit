@@ -47,13 +47,13 @@ enum G7LifecycleAlert: String, CaseIterable {
         Alert.Identifier(managerIdentifier: managerIdentifier, alertIdentifier: rawValue)
     }
 
-    /// Reminders you can act on in your own time are `.active`; things that
-    /// have stopped, or are about to stop, readings interrupt.
+    /// Reminders are `.active`, so a Focus such as Sleep holds them; things
+    /// that have stopped readings interrupt.
     var interruptionLevel: Alert.InterruptionLevel {
         switch self {
-        case .sensorExpiringSoon:
+        case .sensorExpiringSoon, .sensorExpiringImminently, .sensorExpired:
             return .active
-        case .sensorExpiringImminently, .sensorExpired, .sessionEnded, .signalLoss, .connectionRefused, .pairingUnfinished:
+        case .sessionEnded, .signalLoss, .connectionRefused, .pairingUnfinished:
             return .timeSensitive
         case .sensorFailed:
             return .critical
