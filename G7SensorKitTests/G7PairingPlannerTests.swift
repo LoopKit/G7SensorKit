@@ -170,6 +170,66 @@ class G7PairingPlannerTests: XCTestCase {
         XCTAssertFalse(planner.updateSlot(id: b, isPhoneSlotHeld: nil, rssi: -30), "no change reports no change")
     }
 
+    // MARK: - Candidates that do not connect
+
+    func testConnectTimeoutLetsWaitingCandidatesGoFirst() {
+        var planner = G7PairingPlanner()
+        planner.addCandidate(id: a, name: "silent", isPhoneSlotHeld: false, rssi: -40)
+        planner.addCandidate(id: b, name: "other", isPhoneSlotHeld: false, rssi: -80)
+        XCTAssertEqual(planner.recordConnectTimeout(), .advanceToNext)
+        XCTAssertEqual(planner.currentCandidate?.name, "other")
+        XCTAssertEqual(planner.nextAttemptNumber, 1)
+
+        planner.addCandidate(id: c, name: "new", isPhoneSlotHeld: true, rssi: -90)
+        XCTAssertEqual(planner.candidates.map(\.name), ["other", "new", "silent"], "a silent candidate waits behind untried ones")
+
+        XCTAssertEqual(planner.abandonCurrentCandidate(reason: "wrong code"), .advanceToNext)
+        XCTAssertEqual(planner.abandonCurrentCandidate(reason: "wrong code"), .advanceToNext)
+        XCTAssertEqual(planner.currentCandidate?.name, "silent")
+        XCTAssertEqual(planner.nextAttemptNumber, 2, "it keeps only its remaining attempts")
+    }
+
+    func testConnectTimeoutRetriesTheOnlyCandidate() {
+        var planner = G7PairingPlanner()
+        planner.addCandidate(id: a, name: "only", isPhoneSlotHeld: false)
+        for _ in 1 ..< G7PairingPlanner.attemptsPerCandidate {
+            XCTAssertEqual(planner.recordConnectTimeout(), .retryCurrent)
+        }
+        guard case .giveUp = planner.recordConnectTimeout() else {
+            return XCTFail("expected give up")
+        }
+    }
+
+    func testSilentCandidatesDoNotCycleForever() {
+        var planner = G7PairingPlanner(keepScanningWhenExhausted: true)
+        planner.addCandidate(id: a, name: "A", isPhoneSlotHeld: false)
+        planner.addCandidate(id: b, name: "B", isPhoneSlotHeld: false)
+        var timeouts = 1
+        while planner.recordConnectTimeout() != .keepScanning, timeouts < 20 {
+            timeouts += 1
+        }
+        XCTAssertEqual(timeouts, 2 * G7PairingPlanner.attemptsPerCandidate)
+    }
+
+    func testConnectedCandidateReplacesOneStillConnecting() {
+        var planner = G7PairingPlanner()
+        planner.addCandidate(id: a, name: "silent", isPhoneSlotHeld: false, rssi: -80)
+        planner.addCandidate(id: b, name: "connected", isPhoneSlotHeld: false, rssi: -50)
+        XCTAssertTrue(planner.promoteConnected(id: b))
+        XCTAssertEqual(planner.candidates.map(\.name), ["connected", "silent"])
+        XCTAssertFalse(planner.promoteConnected(id: b), "already current")
+    }
+
+    func testConnectedCandidateDoesNotReplaceABetterGuess() {
+        var planner = G7PairingPlanner()
+        planner.addCandidate(id: a, name: "near", isPhoneSlotHeld: false, rssi: -45)
+        planner.addCandidate(id: b, name: "far", isPhoneSlotHeld: false, rssi: -85)
+        planner.addCandidate(id: c, name: "held", isPhoneSlotHeld: true, rssi: -30)
+        XCTAssertFalse(planner.promoteConnected(id: b))
+        XCTAssertFalse(planner.promoteConnected(id: c))
+        XCTAssertEqual(planner.currentCandidate?.name, "near")
+    }
+
     // MARK: - Keep scanning after exhaustion (manual entry)
 
     /// Manual entry cannot tell the intended sensor from a neighbour, so a
