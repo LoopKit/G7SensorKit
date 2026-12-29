@@ -67,7 +67,7 @@ struct G7PairingPlanner {
 
     private(set) var candidates: [Candidate] = []
     private(set) var currentIndex = 0
-    private var attemptsOnCurrent = 0
+    private var attempts: [UUID: Int] = [:]
 
     /// Why candidates were dropped, for the failure message if nothing works.
     private(set) var abandonmentReasons: [String] = []
@@ -82,7 +82,7 @@ struct G7PairingPlanner {
 
     /// The attempt number the next try will be, 1-based.
     var nextAttemptNumber: Int {
-        attemptsOnCurrent + 1
+        (currentCandidate.flatMap { attempts[$0.id] } ?? 0) + 1
     }
 
     /// The message to show if the scan is stopped with nothing paired.
@@ -143,7 +143,8 @@ struct G7PairingPlanner {
         return true
     }
 
-    /// Orders the untried tail: unheld before held, then strongest signal,
+    /// Orders the waiting tail: candidates that already used an attempt last,
+    /// then unheld before held, then strongest signal,
     /// then the order already established (a stable sort, so equal readings —
     /// and unknown ones — keep their place). Never touches the current
     /// candidate or anything before it: the current one may be mid-handshake.
@@ -153,6 +154,10 @@ struct G7PairingPlanner {
             return
         }
         let ordered = candidates[tailStart...].enumerated().sorted { lhs, rhs in
+            let lhsWaited = attempts[lhs.element.id] != nil
+            if lhsWaited != (attempts[rhs.element.id] != nil) {
+                return !lhsWaited
+            }
             if lhs.element.isPhoneSlotHeld != rhs.element.isPhoneSlotHeld {
                 return !lhs.element.isPhoneSlotHeld
             }
@@ -167,14 +172,44 @@ struct G7PairingPlanner {
     /// An ordinary failure on the current candidate: retry it, or move on if
     /// it has used up its attempts.
     mutating func recordFailure() -> Action {
-        guard currentCandidate != nil else {
+        guard let candidate = currentCandidate else {
             return exhausted()
         }
-        attemptsOnCurrent += 1
-        if attemptsOnCurrent < G7PairingPlanner.attemptsPerCandidate {
+        attempts[candidate.id, default: 0] += 1
+        if attempts[candidate.id, default: 0] < G7PairingPlanner.attemptsPerCandidate {
             return .retryCurrent
         }
         return advance()
+    }
+
+    /// The current candidate never connected. If others are waiting they go
+    /// first, and this one keeps its remaining attempts for later.
+    mutating func recordConnectTimeout() -> Action {
+        let action = recordFailure()
+        guard action == .retryCurrent, currentIndex + 1 < candidates.count else {
+            return action
+        }
+        candidates.append(candidates.remove(at: currentIndex))
+        return .advanceToNext
+    }
+
+    /// Another candidate connected while the current one has not. It takes
+    /// over unless the current one is the better guess: free where this one
+    /// is held, or a stronger signal.
+    mutating func promoteConnected(id: UUID) -> Bool {
+        guard let current = currentCandidate,
+              let index = candidates.firstIndex(where: { $0.id == id }), index > currentIndex
+        else {
+            return false
+        }
+        let connected = candidates[index]
+        guard current.isPhoneSlotHeld || !connected.isPhoneSlotHeld, connected.rssi >= current.rssi else {
+            return false
+        }
+        candidates.remove(at: index)
+        candidates.insert(connected, at: currentIndex)
+        sortUntriedTail()
+        return true
     }
 
     /// The current candidate cannot succeed (it rejected us, or it proved it
@@ -189,7 +224,6 @@ struct G7PairingPlanner {
 
     private mutating func advance() -> Action {
         currentIndex += 1
-        attemptsOnCurrent = 0
         return currentCandidate != nil ? .advanceToNext : exhausted()
     }
 

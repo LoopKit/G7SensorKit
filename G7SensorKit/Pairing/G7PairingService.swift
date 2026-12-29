@@ -378,7 +378,7 @@ public final class G7PairingService {
             }
             self.log.default("Candidate %{public}@ did not become ready in time", id.uuidString)
             self.report("Candidate \(candidate.name) did not connect in time")
-            self.handleCandidateFailure()
+            self.perform(self.planner.recordConnectTimeout())
         }
         candidateWatchdog = watchdog
         DispatchQueue.main.asyncAfter(deadline: .now() + G7PairingService.candidateTimeout, execute: watchdog)
@@ -480,7 +480,10 @@ public final class G7PairingService {
         default:
             action = planner.recordFailure()
         }
+        perform(action)
+    }
 
+    private func perform(_ action: G7PairingPlanner.Action) {
         switch action {
         case .retryCurrent:
             guard let candidate = planner.currentCandidate,
@@ -591,6 +594,10 @@ extension G7PairingService: G7BluetoothManagerDelegate {
         onMain { [weak self] in
             guard let self = self, self.isRunActive else { return }
             self.readyManagers[id] = peripheralManager
+            guard !self.authenticationInFlight, let current = self.planner.currentCandidate else { return }
+            if current.id != id, self.readyManagers[current.id] == nil, self.planner.promoteConnected(id: id) {
+                self.report("\(self.planner.currentCandidate?.name ?? "") connected before \(current.name), so trying it first")
+            }
             if self.planner.currentCandidate?.id == id {
                 self.authenticateCurrentCandidate()
             }
@@ -610,8 +617,9 @@ extension G7PairingService: G7BluetoothManagerDelegate {
     func peripheralDidDisconnect(_ manager: G7BluetoothManager, peripheralManager: G7PeripheralManager, wasRemoteDisconnect: Bool) {
         let id = peripheralManager.peripheral.identifier
         onMain { [weak self] in
-            guard let self = self, self.isRunActive, self.planner.currentCandidate?.id == id else { return }
+            guard let self = self, self.isRunActive else { return }
             self.readyManagers.removeValue(forKey: id)
+            guard self.planner.currentCandidate?.id == id else { return }
             if self.authenticationInFlight {
                 // The sensor drops the link itself a few seconds after the
                 // bond request, with the handshake complete and the key
