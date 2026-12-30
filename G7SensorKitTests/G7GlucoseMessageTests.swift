@@ -142,6 +142,11 @@ final class G7GlucoseMessageTests: XCTestCase {
         XCTAssertEqual(502, message.sequence)
     }
 
+    func testTemporarySensorIssueIsNotDescribedAsWarmup() {
+        XCTAssertEqual(AlgorithmState.known(.temporarySensorIssue).localizedDescription, "Temporary sensor issue")
+        XCTAssertEqual(AlgorithmState.known(.warmup).localizedDescription, "Sensor is warming up")
+    }
+
     func testBackfill() {
         let data = Data(hexadecimalString: "cf5802008f00060f10")!
         let message = G7BackfillMessage(data: data)!

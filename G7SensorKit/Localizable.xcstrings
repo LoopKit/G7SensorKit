@@ -1216,6 +1216,10 @@
           }
         }
       }
+    },
+    "Temporary sensor issue" : {
+      "comment" : "The description of sensor algorithm state when the sensor reports a temporary issue.",
+      "localizations" : {}
     }
   },
   "version" : "1.0"
